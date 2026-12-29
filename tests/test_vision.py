@@ -48,6 +48,18 @@ def test_hips_outside_the_picture():
     assert seen.missing["left_arm_raise"] == ("hips",)
 
 
+@needs_model
+def test_two_frames_may_have_the_same_time():
+    """The clock of Windows can stand still between two frames."""
+    photo = cv2.imread(str(PHOTO))
+    estimator = PoseEstimator(VisionConfig())
+    try:
+        for time in (1.0, 1.0, 1.0, 0.99, 1.033):
+            assert estimator.process(photo, time, 0).points
+    finally:
+        estimator.close()
+
+
 def test_confidence_has_two_thresholds():
     visible = VisibleLandmarks(visible_from=0.65, hidden_below=0.45)
 

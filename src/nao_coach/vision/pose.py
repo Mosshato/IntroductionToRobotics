@@ -56,6 +56,7 @@ class PoseEstimator:
         self._filters = defaultdict(
             partial(OneEuroFilter, config.smoothing_hz, config.smoothing_speed))
         self._near_side = NearSide()
+        self._last_ms = -1
         self._landmarker = vision.PoseLandmarker.create_from_options(
             vision.PoseLandmarkerOptions(
                 base_options=BaseOptions(model_asset_path=str(model)),
@@ -66,10 +67,12 @@ class PoseEstimator:
         if self._mirrored:
             # In a mirrored image the model would swap left and right.
             image = cv2.flip(image, 1)
+        # The model refuses two frames with the same time.
+        self._last_ms = max(round(frame_time * 1000), self._last_ms + 1)
         result = self._landmarker.detect_for_video(
             mp.Image(image_format=mp.ImageFormat.SRGB,
                      data=cv2.cvtColor(image, cv2.COLOR_BGR2RGB)),
-            round(frame_time * 1000))
+            self._last_ms)
         found, turn = {}, None
         if result.pose_landmarks:
             turn = self._turn(result.pose_world_landmarks[0], frame_time)

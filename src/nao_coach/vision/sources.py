@@ -84,7 +84,7 @@ class Webcam(_ThreadedSource):
                 if ok:
                     failures = 0
                     with self._changed:
-                        self._frame = (image, time.monotonic())
+                        self._frame = (image, time.perf_counter())
                         self._changed.notify_all()
                 else:
                     failures += 1
@@ -145,9 +145,9 @@ class Recording(_ThreadedSource):
             ok, image = video.read()
             if not ok:
                 raise RuntimeError(f"Cannot read the video {self._path}")
-            clock, due = 0.0, time.monotonic()
+            clock, due = 0.0, time.perf_counter()
             while not self._closing.is_set():
-                observation = estimator.process(image, clock, time.monotonic())
+                observation = estimator.process(image, clock, time.perf_counter())
                 with self._changed:
                     while self._latest is not None and not self._closing.is_set():
                         self._changed.wait()
@@ -163,8 +163,8 @@ class Recording(_ThreadedSource):
                         log.info("the clip has ended")
                         self._playing = False
                 clock += step
-                due = max(due + step, time.monotonic() - step)
-                self._closing.wait(max(0, due - time.monotonic()))
+                due = max(due + step, time.perf_counter() - step)
+                self._closing.wait(max(0, due - time.perf_counter()))
         finally:
             estimator.close()
             video.release()
