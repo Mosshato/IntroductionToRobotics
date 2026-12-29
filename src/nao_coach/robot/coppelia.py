@@ -71,6 +71,9 @@ def check_scene(info: dict, expected: Path) -> None:
                          "python scripts/build_scene.py --force")
 
 
+SENSORS_READY_SECONDS = 1  # of simulation; they publish from the first steps on
+
+
 class CoppeliaRobot(ThreadedRobot):
     def __init__(self, scene: Path, call_timeout: float, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -101,6 +104,10 @@ class CoppeliaRobot(ThreadedRobot):
             " pcall(function() r.gyro = torso_sensors.GyroSensor.customData.reading"
             " r.acceleration = torso_sensors.Accelerometer.customData.reading end)"
             " return r")
+        if result["time"] > SENSORS_READY_SECONDS and not (
+                result.get("gyro") and result.get("acceleration")):
+            raise RobotError("NAO's balance sensors do not work, so a fall would not be "
+                             "noticed. Look for script errors in CoppeliaSim.")
         sensors = BalanceReading(
             gyro=tuple(math.degrees(v) for v in result.get("gyro") or (0, 0, 0)),
             acceleration=tuple(result.get("acceleration") or (0, 0, -9.81)),

@@ -158,6 +158,25 @@ def test_a_failed_startup_check_is_raised_by_connect():
     robot.close()
 
 
+class SilentSensors:
+    """A simulator in which the scripts of the balance sensors do not run."""
+
+    def __init__(self, time):
+        self.time = time
+
+    def run_lua(self, code):
+        return {"time": self.time, "feet": {}} | dict.fromkeys(JOINTS, 0)
+
+
+def test_balance_sensors_that_do_not_work_are_an_error(tmp_path):
+    robot = CoppeliaRobot(tmp_path, 1, TOLERANCES)
+    robot._simulator = SilentSensors(time=0.0)
+    robot._exchange({})  # they have not had the time to measure yet
+    robot._simulator = SilentSensors(time=2.0)
+    with pytest.raises(RobotError, match="balance sensors do not work"):
+        robot._exchange({})
+
+
 GOOD_SCENE = {"path": r"C:\project\scenes\nao_coach.ttt", "recorder": "disabled", "eyes": 4,
               "torso_sensors": 2, "feet": 8,
               "realtime": True, "joints": {name: [0, 1] for name in JOINTS}}

@@ -98,7 +98,8 @@ Rules:
   `docs/sensors.md`). Hip -k/2, knee k, ankle -k/2 keeps the torso upright.
 - `build_scene.py` adds the official gyroscope and accelerometer to the torso.
   Their scripts only show values in a window, so they are changed to publish them
-  in `customData.reading`. Load models that have a window only while the
+  in `customData.reading`, and the window code is removed: when the simUI plugin
+  failed to load, it suspended the simulation in the middle of a demo. Load models that have a window only while the
   simulation is stopped: during a simulation the remote API blocked (measured).
 - Falls are detected from the gyroscope, accelerometer and foot sensors, never
   from the simulator's exact pose; that is only used in `check_balance.py`. After

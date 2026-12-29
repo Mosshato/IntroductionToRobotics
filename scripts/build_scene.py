@@ -27,7 +27,9 @@ SENSORS = {"GyroSensor": "gyroData", "Accelerometer": "accel"}
 
 # Fixes a sensor inside NAO's torso, with x forward, y left and z up. Its script
 # only shows the values in a small window, so it is made to publish them instead,
-# in customData.reading. Scale and mass are not changed.
+# in customData.reading. The window code is removed: if CoppeliaSim's simUI plugin
+# fails to load, it stops the script and suspends the simulation (this happened).
+# Scale and mass are not changed.
 ATTACH_SENSOR = """
     local sensor, torso
     for _, o in ipairs(sim.scene:getObjects({types = {'shape', 'joint'}})) do
@@ -41,6 +43,10 @@ ATTACH_SENSOR = """
         if child.type == 'scriptObject' then
             local code, count = child.script.code:gsub('handleUI%%(%(variable)s%%)',
                 "sim.setFloatArrayProperty(model, 'customData.reading', %(variable)s)")
+            code = code:gsub("simUI=require'simUI'", '')
+            code = code:gsub('function handleUI.-(function sysCall_init)', '%%1')
+            code = code:gsub('handleUI%%(nil%%)', '')
+            if code:find('UI') then return 0 end
             child.script.code = code
             return count
         end
