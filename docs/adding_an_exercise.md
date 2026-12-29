@@ -17,7 +17,7 @@ Save this as `src/nao_coach/exercises/example_raise.py`:
 
 ```python
 from nao_coach.exercises import (
-    ExerciseSpec, FormRule, Keyframe, RepThresholds, register_exercise,
+    ExerciseSpec, FormRule, IncompleteRep, Keyframe, RepThresholds, register_exercise,
 )
 
 
@@ -33,8 +33,9 @@ def example_raise() -> ExerciseSpec:
         display_name="Example raise",
         camera_view="front",
         # The human
-        rep_signal=lambda body: (body["left_arm_raise"] + body["right_arm_raise"]) / 2,
-        rep_thresholds=RepThresholds(bottom=25, top=75),
+        needs=["left_arm_raise", "right_arm_raise"],
+        rep_signal=lambda body: min(body["left_arm_raise"], body["right_arm_raise"]),
+        rep_thresholds=RepThresholds(bottom=30, attempt=45, top=75),
         target_angle=90,
         form_rules=[
             FormRule(
@@ -45,6 +46,7 @@ def example_raise() -> ExerciseSpec:
                 priority=1,
             ),
         ],
+        incomplete_rep=IncompleteRep("Raise your arms higher.", priority=2),
         # The robot
         robot_keyframes=[
             Keyframe(raised(10), seconds=1.5),
@@ -68,13 +70,28 @@ Check that it was found:
 |---|---|
 | `display_name` | name shown to the user |
 | `camera_view` | `"front"` or `"side"`: where the user stands |
+| `needs` | body angles that must be visible; otherwise NAO asks the user to move |
 | `rep_signal` | body angles -> one number that grows with the effort |
-| `rep_thresholds` | a repetition is `top` reached, then `bottom` reached |
+| `rep_thresholds` | from `bottom` to `top` and back is one repetition; turning back between `attempt` and `top` is an incomplete one |
 | `target_angle` | how far the user should go, on the scale of `rep_signal` |
 | `form_rules` | mistakes; priority 1 is the most important |
+| `incomplete_rep` | what to say after an incomplete repetition |
 | `robot_keyframes` | NAO's poses and the seconds to reach each one |
 | `robot_signal` | NAO's joint angles -> the same scale as `rep_signal` |
 
-The names of the body angles are fixed in Stage 3, together with the vision
-module. `left_arm_raise` is only an example until then.
+## Body angles
+
+Available now, listed in `ANGLE_POINTS` in `src/nao_coach/vision/angles.py`:
+
+| Angle | Meaning |
+|---|---|
+| `left_arm_raise`, `right_arm_raise` | 0 = arm along the body, 90 = shoulder height |
+| `left_elbow`, `right_elbow` | 180 = straight arm |
+
+Left and right are the user's own, also when the preview is mirrored. An
+exercise that needs an angle that is not listed yet has to add it there; that is
+the only reason to touch another file.
+
+`src/nao_coach/exercises/lateral_raise.py` is a complete real exercise, with the
+reason for each threshold.
 `tests/test_adding_an_exercise.py` runs the example above, so it always works.

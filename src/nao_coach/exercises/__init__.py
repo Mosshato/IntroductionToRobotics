@@ -2,9 +2,11 @@
 
 from nao_coach.core.types import Keyframe
 from nao_coach.exercises._registry import load_exercises, register_exercise
-from nao_coach.exercises._spec import ExerciseSpec, FormRule, RepThresholds
+from nao_coach.exercises._spec import (
+    ExerciseSpec, FormRule, IncompleteRep, RepThresholds,
+)
 
 __all__ = [
-    "ExerciseSpec", "FormRule", "Keyframe", "RepThresholds",
+    "ExerciseSpec", "FormRule", "IncompleteRep", "Keyframe", "RepThresholds",
     "load_exercises", "register_exercise",
 ]

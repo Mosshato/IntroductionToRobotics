@@ -32,7 +32,7 @@ def test_an_exercise_must_return_a_specification():
 
 
 @pytest.mark.parametrize("changes", [
-    {"camera_view": "back"}, {"robot_keyframes": []}, {"target": 50},
+    {"camera_view": "back"}, {"robot_keyframes": []}, {"target": 50}, {"needs": []},
 ])
 def test_bad_specifications_are_refused(changes):
     with pytest.raises(ValueError):
@@ -41,7 +41,7 @@ def test_bad_specifications_are_refused(changes):
 
 def test_thresholds_need_a_gap():
     with pytest.raises(ValueError):
-        RepThresholds(bottom=50, top=50)
+        RepThresholds(bottom=50, attempt=50, top=60)
 
 
 def test_every_real_exercise_can_be_demonstrated(empty_registry):

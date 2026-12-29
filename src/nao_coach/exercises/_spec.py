@@ -9,15 +9,21 @@ from nao_coach.core.types import BodyAngles, JointAngles, Keyframe
 
 @dataclass(frozen=True)
 class RepThresholds:
-    """A repetition counts when the signal rises to `top` and then falls to
-    `bottom`. The gap between them (hysteresis) keeps noise from counting."""
+    """How the rep signal is turned into repetitions.
+
+    A repetition starts below `bottom`, must reach `top`, and is counted when
+    the signal is back at `bottom`. The gap between the two (hysteresis) keeps
+    noise from counting. A movement that passes `attempt` but turns back before
+    `top` is an incomplete repetition: it is not counted, but corrected.
+    """
 
     bottom: float
+    attempt: float
     top: float
 
     def __post_init__(self):
-        if self.bottom >= self.top:
-            raise ValueError("bottom must be below top")
+        if not self.bottom < self.attempt < self.top:
+            raise ValueError("thresholds must grow: bottom < attempt < top")
 
 
 @dataclass(frozen=True)
@@ -31,15 +37,25 @@ class FormRule:
 
 
 @dataclass(frozen=True)
+class IncompleteRep:
+    """What to say after a repetition that turned back too early."""
+
+    message: str
+    priority: int
+
+
+@dataclass(frozen=True)
 class ExerciseSpec:
     display_name: str
     camera_view: Literal["front", "side"]
 
     # The human: what the user should do.
+    needs: Sequence[str]  # body angles that must be visible to judge anything
     rep_signal: Callable[[BodyAngles], float]  # must grow with the effort
     rep_thresholds: RepThresholds
     target_angle: float  # how far the signal should go
     form_rules: Sequence[FormRule]
+    incomplete_rep: IncompleteRep
 
     # The robot: how NAO shows it. Write the ideal movement; joint limits are
     # applied later, and the user is told if NAO cannot reach target_angle.
@@ -49,6 +65,8 @@ class ExerciseSpec:
     def __post_init__(self):
         if self.camera_view not in ("front", "side"):
             raise ValueError(f"unknown camera view: {self.camera_view}")
+        if not self.needs:
+            raise ValueError("an exercise needs at least one body angle")
         if not self.robot_keyframes:
             raise ValueError("an exercise needs at least one robot keyframe")
         if self.target_angle < self.rep_thresholds.top:
