@@ -5,7 +5,7 @@ CoppeliaSim demonstrates exercises, watches the user through a webcam, counts
 repetitions and corrects form in real time. Everything is in English.
 
 ## Status
-Stage 2 (project skeleton) awaiting confirmation. Work stage by stage: run the tests, say what to
+Stage 3 (lateral raises, end to end) awaiting confirmation. Work stage by stage: run the tests, say what to
 check manually, then stop until the user confirms.
 
 ## Commands (PowerShell, from the repository root)
@@ -15,7 +15,10 @@ check manually, then stop until the user confirms.
     .venv\Scripts\python scripts\check_env.py --listen
 
     .venv\Scripts\python -m pytest                       # no simulator, webcam or internet
-    .venv\Scripts\python -m nao_coach --robot fake       # typed commands, fake robot
+    .venv\Scripts\python -m nao_coach --robot fake       # webcam, no CoppeliaSim
+    .venv\Scripts\python -m nao_coach --video recordings\NAME.mp4   # clip as the user
+    .venv\Scripts\python scripts\record_clip.py NAME --seconds 30   # into recordings\
+    .venv\Scripts\python scripts\analyze_clip.py recordings\NAME.mp4  # count, no window
     .venv\Scripts\python -m nao_coach --list-exercises
 
 With CoppeliaSim open:
@@ -40,7 +43,13 @@ Change `requirements.in`, then regenerate the pinned `requirements.txt`:
   heartbeat), `motion.py` (smooth movement and accuracy), `coppelia.py` and
   `fake.py` (only connect and exchange angles), `simulator.py` (ZMQ calls with
   timeouts), `demonstration.py` (fits an exercise to NAO's limits), `nao.py`.
-- Still to come: vision, coaching, sensors, planner, audio, ui, evaluation.
+- `vision/`: `sources.py` (webcam or clip, own threads), `pose.py` (MediaPipe,
+  confidence, smoothing), `angles.py` (body angles), `smoothing.py`.
+- `coaching/`: `rep_counter.py`, `tracker.py` (one set: reps, mistakes, which
+  correction to give). Only angles and an ExerciseSpec, no camera or robot.
+- `audio/speech.py` (own thread), `ui/window.py` (PySide6; only displays and
+  publishes commands), `evaluation/latency.py`.
+- Still to come: sensors, planner, voice commands, music.
 
 Rules:
 - Modules communicate through interfaces and events. vision knows nothing about
@@ -100,6 +109,26 @@ Rules:
 - CoppeliaSim drops a client after about 10 s of silence, so the robot thread
   reads the robot every 2 s when idle.
 - After a lost connection the session ends; there is no automatic reconnect.
+- The main loop is a 5 ms Qt timer: newest observation, decide, then draw.
+- Body angles are measured in the image plane, on the image as it was captured.
+  Only the preview is mirrored, so left and right are always the user's own. If a
+  camera mirrors its own image, set `camera.input_is_mirrored`.
+- Arm raise is measured against the torso line, so it needs both shoulders and hips.
+- When needed body points are hidden for `unsure_frames`, counting and correcting
+  stop, the movement in progress is dropped, and NAO asks the user to move.
+- A rep needs both arms (the signal is the lower arm). "Too low" is judged only
+  when the arms come down again, so it cannot be said during the way up.
+- Latency is measured from the frame's arrival in the program to the decision. It
+  does not include the delay inside the camera.
+- The app asks Windows to keep the screen on (SetThreadExecutionState). With the
+  screen off, drawing blocked the main loop for about 0.5 s at a time (measured).
+  Never measure latency while the screen is off or locked.
+- Speech uses the Windows voice (SAPI) directly through pywin32, in its own
+  thread, so that "stop" can interrupt a sentence. This replaced pyttsx3.
+- NAO's eyes are the meshes named NAO_EYES and NAO_EYES_LIGHT. Green: good,
+  yellow: a mistake, red: cannot see the user, or stopped.
+- A clip is a still image until a set starts, and plays from the beginning in
+  each set.
 - If OpenCV or NumPy causes problems with MediaPipe, pin an older stable
   version; do not add workarounds.
 - Install only `opencv-contrib-python` (a MediaPipe dependency), never
