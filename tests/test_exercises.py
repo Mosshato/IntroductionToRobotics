@@ -44,6 +44,27 @@ def test_thresholds_need_a_gap():
         RepThresholds(bottom=50, attempt=50, top=60)
 
 
+ARM_JOINTS = {f"{side}{joint}" for side in "LR"
+              for joint in ("ShoulderPitch", "ShoulderRoll", "ElbowYaw", "ElbowRoll")}
+
+
+def test_every_demonstration_starts_by_placing_the_whole_arm(empty_registry):
+    # Otherwise the arms would keep part of the previous exercise's pose.
+    for name, spec in empty_registry.items():
+        assert ARM_JOINTS <= set(spec.robot_keyframes[0].joints), name
+
+
+def test_nao_says_when_the_curl_goes_further_than_its_elbow(empty_registry):
+    demo = prepare_demonstration(empty_registry["biceps_curl"], REFERENCE_LIMITS)
+    assert demo.notice == ("I can only reach 88 degrees. Your target is 130 degrees, "
+                           "so go further than I do.")
+
+
+def test_nao_can_show_a_full_press(empty_registry):
+    demo = prepare_demonstration(empty_registry["overhead_press"], REFERENCE_LIMITS)
+    assert demo.notice is None
+
+
 def test_every_real_exercise_can_be_demonstrated(empty_registry):
     for name, spec in empty_registry.items():
         demo = prepare_demonstration(spec, REFERENCE_LIMITS)
