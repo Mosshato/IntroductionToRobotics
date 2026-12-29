@@ -5,8 +5,9 @@ CoppeliaSim demonstrates exercises, watches the user through a webcam, counts
 repetitions and corrects form in real time. Everything is in English.
 
 ## Status
-Stage 4 (overhead press, biceps curls) awaiting confirmation. Work stage by stage: run the tests, say what to
-check manually, then stop until the user confirms.
+Stage 5 (partial squats, balance and falls) awaiting confirmation. Work stage by
+stage: run the tests, say what to check manually, then stop until the user
+confirms.
 
 ## Commands (PowerShell, from the repository root)
     powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
@@ -27,6 +28,7 @@ With CoppeliaSim open:
     .venv\Scripts\python -m nao_coach
     .venv\Scripts\python scripts\build_scene.py --force   # rebuild the scene
     .venv\Scripts\python scripts\inspect_robot.py         # joints and sensors
+    .venv\Scripts\python scripts\check_balance.py --demos 20 --topple   # squats, then a fall
     .venv\Scripts\python scripts\move_arms.py             # needs scenes\nao_coach.ttt open
 
 Change `requirements.in`, then regenerate the pinned `requirements.txt`:
@@ -40,9 +42,10 @@ Change `requirements.in`, then regenerate the pinned `requirements.txt`:
   (event bus), `state_machine.py`, `coach.py` (runs the session), `log.py`.
 - `exercises/`: `_spec.py`, `_registry.py`, and one file per exercise.
 - `robot/`: `threaded.py` (one thread owns the connection; queue, stop,
-  heartbeat), `motion.py` (smooth movement and accuracy), `coppelia.py` and
-  `fake.py` (only connect and exchange angles), `simulator.py` (ZMQ calls with
-  timeouts), `demonstration.py` (fits an exercise to NAO's limits), `nao.py`.
+  heartbeat), `balance.py` (tilt and falls from NAO's sensors), `motion.py`
+  (smooth movement and accuracy), `coppelia.py` and `fake.py` (only connect and
+  exchange angles and sensors), `simulator.py` (ZMQ calls with timeouts),
+  `demonstration.py` (fits an exercise to NAO's limits), `nao.py`.
 - `vision/`: `sources.py` (webcam or clip, own threads), `pose.py` (MediaPipe,
   confidence, smoothing), `angles.py` (body angles), `orientation.py` (which way
   the user is turned), `smoothing.py`.
@@ -50,7 +53,7 @@ Change `requirements.in`, then regenerate the pinned `requirements.txt`:
   correction to give). Only angles and an ExerciseSpec, no camera or robot.
 - `audio/speech.py` (own thread), `ui/window.py` (PySide6; only displays and
   publishes commands), `evaluation/latency.py`.
-- Still to come: sensors, planner, voice commands, music.
+- Still to come: other sensors, planner, voice commands, music.
 
 Rules:
 - Modules communicate through interfaces and events. vision knows nothing about
@@ -91,7 +94,23 @@ Rules:
   longer when it is stopped. Batch reads and writes for many joints into one
   `sim.self.executeString(lua)` call. Real-time mode is fast enough for smooth
   arm motion, so stepping is not needed so far.
-- NAO stands without a fixed torso while moving its arms.
+- NAO stands without a fixed torso, also while squatting (numbers in
+  `docs/sensors.md`). Hip -k/2, knee k, ankle -k/2 keeps the torso upright.
+- `build_scene.py` adds the official gyroscope and accelerometer to the torso.
+  Their scripts only show values in a window, so they are changed to publish them
+  in `customData.reading`. Load models that have a window only while the
+  simulation is stopped: during a simulation the remote API blocked (measured).
+- Falls are detected from the gyroscope, accelerometer and foot sensors, never
+  from the simulator's exact pose; that is only used in `check_balance.py`. After
+  a fall the state is EMERGENCY_STOP, and Reset restarts the simulation, which
+  puts NAO back on its feet. If the legs are bent when a new movement starts, NAO
+  first stands up slowly.
+- NAO's squat depth and the user's target are separate values in
+  `partial_squat.py`. "Show again" replays the demo and keeps the count of the
+  set; "I feel pain" ends the session like Stop.
+- Use `time.perf_counter()` for frame times and latency. `time.monotonic()` only
+  advances every 15 ms on this Windows, so two frames could get the same time,
+  which stopped the camera once.
 - With the arms down, turn ElbowYaw to -90 (left) / +90 (right) before bending
   the elbows; at 0 the forearms hit the body.
 - ShoulderRoll stops at 76 degrees, so NAO shows a 90 degree lateral raise only
