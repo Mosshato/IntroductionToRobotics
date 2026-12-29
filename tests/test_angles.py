@@ -53,7 +53,8 @@ def test_hidden_points_remove_only_the_angles_that_need_them():
     assert set(body_angles(points)) == {"left_elbow"}
     assert missing_angles(points) == {
         "left_arm_raise": ("hips",), "right_arm_raise": ("hips",), "right_elbow": ("arms",),
-        "near_arm_raise": ("side view",), "near_elbow": ("side view",)}
+        "near_arm_raise": ("side view",), "near_elbow": ("side view",),
+        "near_knee": ("side view",), "near_torso_lean": ("side view",)}
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
@@ -72,6 +73,33 @@ def test_a_hidden_near_hand():
     del points["left_wrist"]
     missing = missing_angles(add_near_side(points, "left"), "left")
     assert missing["near_elbow"] == ("arms",)
+
+
+def squatting(knee, lean, side="left"):
+    """Side view of someone facing right; image y points down."""
+    k, t = math.radians(knee / 2), math.radians(lean)
+    ankle = (300, 500)
+    knee_at = (ankle[0] + 100 * math.sin(k), ankle[1] - 100 * math.cos(k))
+    hip = (knee_at[0] - 100 * math.sin(k), knee_at[1] - 100 * math.cos(k))
+    shoulder = (hip[0] + 120 * math.sin(t), hip[1] - 120 * math.cos(t))
+    return {f"{side}_ankle": ankle, f"{side}_knee": knee_at, f"{side}_hip": hip,
+            f"{side}_shoulder": shoulder}
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("knee, lean", [(0, 0), (40, 20), (90, 50)])
+def test_squat_angles_use_the_near_leg(side, knee, lean):
+    angles = body_angles(add_near_side(squatting(knee, lean, side), side))
+    assert angles["near_knee"] == pytest.approx(180 - knee)
+    assert angles["near_torso_lean"] == pytest.approx(lean)
+
+
+def test_feet_outside_the_picture():
+    points = squatting(40, 20)
+    del points["left_ankle"]
+    missing = missing_angles(add_near_side(points, "left"), "left")
+    assert missing["near_knee"] == ("feet",)
+    assert "near_torso_lean" not in missing
 
 
 @pytest.mark.parametrize("turn", [0, 30, 90, 150, -30, -90])

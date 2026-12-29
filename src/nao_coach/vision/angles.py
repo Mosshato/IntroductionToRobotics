@@ -23,13 +23,16 @@ ANGLE_POINTS = {
     "right_elbow": ("right_shoulder", "right_elbow", "right_wrist"),
     "near_arm_raise": ("near_shoulder", "near_elbow", "near_hip"),
     "near_elbow": ("near_shoulder", "near_elbow", "near_wrist"),
+    "near_knee": ("near_hip", "near_knee", "near_ankle"),
+    "near_torso_lean": ("near_shoulder", "near_hip"),
 }
 SIDE_VIEW = "side view"  # what is missing when the user is not sideways
 BODY_PART = {  # how to name a landmark to the user
     "shoulder": "arms", "elbow": "arms", "wrist": "arms", "hip": "hips",
+    "knee": "knees", "ankle": "feet",
 }
-LANDMARKS = tuple(sorted({point for points in ANGLE_POINTS.values() for point in points
-                          if not point.startswith("near_")}))
+LANDMARKS = tuple(sorted({point.replace("near", side) for side in ("left", "right")
+                          for points in ANGLE_POINTS.values() for point in points}))
 
 
 def add_near_side(points: Mapping[str, Point], side: str | None) -> dict[str, Point]:
@@ -60,6 +63,11 @@ def missing_angles(points: Mapping[str, Point],
 
 
 def _measure(name, p):
+    if name == "near_torso_lean":  # 0 = upright; assumes that the camera is level
+        return angle_between((0, -1), _vector(p["near_hip"], p["near_shoulder"]))
+    if name == "near_knee":  # 180 = straight leg
+        knee = p["near_knee"]
+        return angle_between(_vector(knee, p["near_hip"]), _vector(knee, p["near_ankle"]))
     side, kind = name.split("_", 1)
     shoulder, elbow = p[f"{side}_shoulder"], p[f"{side}_elbow"]
     if kind == "elbow":  # 180 = straight arm

@@ -107,6 +107,8 @@ Available now, listed in `ANGLE_POINTS` in `src/nao_coach/vision/angles.py`:
 | `left_arm_raise`, `right_arm_raise` | 0 = arm along the body, 90 = shoulder height |
 | `left_elbow`, `right_elbow` | 180 = straight arm |
 | `near_arm_raise`, `near_elbow` | the same, for the arm nearest the camera |
+| `near_knee` | angle at the knee nearest the camera; 180 is a straight leg. Needs hip, knee and ankle |
+| `near_torso_lean` | torso against the vertical; 0 is upright. Needs shoulder and hip, and a level camera |
 
 Left and right are the user's own, also when the preview is mirrored.
 
