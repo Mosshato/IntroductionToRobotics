@@ -1,0 +1,11 @@
+# Settings of the exercise coach. Secrets go in .env, never here.
+robot:
+  kind: coppelia              # coppelia or fake
+  scene: scenes/nao_coach.ttt
+  call_timeout_s: 5           # every simulator call fails after this time
+  moving_tolerance_deg: 20    # expected lag behind the command while moving
+  settled_tolerance_deg: 2    # accuracy required once the arms stand still
+  settle_timeout_s: 2         # longest wait for the arms to stand still
+logging:
+  level: INFO
+  folder: logs
