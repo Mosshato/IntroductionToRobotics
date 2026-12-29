@@ -77,7 +77,7 @@ Check that it was found:
 | `needs` | body angles that must be visible; otherwise NAO asks the user to move |
 | `rep_signals` | body angles -> one number per arm or leg that must do the work, growing with the effort |
 | `rep_thresholds` | a repetition starts when any signal rises above `bottom` and ends when all are back; all must pass `top` together. If only `attempt` was passed, it is incomplete |
-| `target_angle` | how far the user should go, on the scale of `rep_signals` |
+| `target_angle` | how far the user should go, on the scale of `rep_signals`. NAO says so if its own demonstration goes less far, or clearly further |
 | `form_rules` | mistakes; priority 1 is the most important |
 | `incomplete_rep` | what to say after an incomplete repetition |
 | `robot_keyframes` | NAO's poses and the seconds to reach each one |
