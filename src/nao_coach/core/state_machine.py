@@ -23,9 +23,9 @@ ALLOWED = {
     State.PLAN: {State.POSITIONING},
     State.POSITIONING: {State.DEMO},
     State.DEMO: {State.EXERCISE},
-    State.EXERCISE: {State.REST},
+    State.EXERCISE: {State.REST, State.DEMO},  # DEMO: show it again
     # Another set, the next exercise, or the end.
-    State.REST: {State.EXERCISE, State.POSITIONING, State.SUMMARY},
+    State.REST: {State.EXERCISE, State.DEMO, State.POSITIONING, State.SUMMARY},
     State.SUMMARY: {State.IDLE},
 }
 ACTIVE = set(ALLOWED) - {State.IDLE}
@@ -57,8 +57,10 @@ class StateMachine:
             raise InvalidTransition(f"cannot resume in {self.state.name}")
         self._set(self._paused_from)
 
-    def emergency_stop(self) -> None:
-        if self.state not in ACTIVE | {State.PAUSED}:
+    def emergency_stop(self, from_idle: bool = False) -> None:
+        """`from_idle`: also stop when no session is running, e.g. after a fall."""
+        if self.state not in ACTIVE | {State.PAUSED} and not (
+                from_idle and self.state is State.IDLE):
             raise InvalidTransition(f"nothing to stop in {self.state.name}")
         self._set(State.EMERGENCY_STOP)
 

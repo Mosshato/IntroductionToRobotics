@@ -55,6 +55,12 @@ def test_after_a_rest(next_state):
     assert machine.state is next_state
 
 
+def test_a_fall_can_stop_nao_without_a_session():
+    machine = StateMachine()
+    machine.emergency_stop(from_idle=True)
+    assert machine.state is State.EMERGENCY_STOP
+
+
 def test_steps_cannot_be_skipped():
     machine = StateMachine()
     for forbidden in (State.EXERCISE, State.PAUSED, State.EMERGENCY_STOP):

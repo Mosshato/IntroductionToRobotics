@@ -20,13 +20,17 @@ BONES = [
     ("right_wrist", "right_elbow"), ("right_elbow", "right_shoulder"),
     ("left_shoulder", "right_shoulder"), ("left_hip", "right_hip"),
     ("left_shoulder", "left_hip"), ("right_shoulder", "right_hip"),
+    ("left_hip", "left_knee"), ("left_knee", "left_ankle"),
+    ("right_hip", "right_knee"), ("right_knee", "right_ankle"),
 ]
+LEG_POINTS = ("knee", "ankle")
+CAN_SHOW_AGAIN = (State.IDLE, State.DEMO, State.EXERCISE, State.REST, State.SUMMARY)
 COLORS = {"info": "#d7dce2", "good": "#4cd97b", "warning": "#ffc933", "problem": "#ff6b5e"}
 BGR = {name: tuple(int(color[i:i + 2], 16) for i in (5, 3, 1))
        for name, color in COLORS.items()}
 STYLE = """
     QWidget { background: #16191d; color: #e8ebee; font-size: 16px; }
-    QPushButton { background: #2b3138; border: 0; border-radius: 6px; padding: 14px; }
+    QPushButton { background: #2b3138; border: 0; border-radius: 6px; padding: 11px; }
     QComboBox { background: #2b3138; border: 0; border-radius: 6px; padding: 10px; }
     QComboBox:disabled { color: #6b737c; background: #1f2328; }
     QPushButton:hover { background: #3a424b; }
@@ -36,16 +40,19 @@ STYLE = """
 """
 
 
-def draw(observation: Observation, mirror: bool, level: str, near_only: bool = False):
+def draw(observation: Observation, mirror: bool, level: str, near_only: bool = False,
+         legs: bool = False):
     """The frame with its skeleton, as shown to the user. Measuring has already
     happened on the original frame, so mirroring cannot swap left and right.
-    `near_only` leaves out the side that is hidden behind the body."""
+    `near_only` leaves out the side that is hidden behind the body; `legs` adds the
+    knees and feet."""
     image = cv2.flip(observation.image, 1) if mirror else observation.image.copy()
     height, width = image.shape[:2]
     points = {name: (round((1 - x if mirror else x) * width), round(y * height))
               for name, (x, y) in observation.points.items()
-              if not near_only or observation.near_side is None
-              or name.startswith(observation.near_side)}
+              if (not near_only or observation.near_side is None
+                  or name.startswith(observation.near_side))
+              and (legs or not name.endswith(LEG_POINTS))}
     for start, end in BONES:
         if start in points and end in points:
             cv2.line(image, points[start], points[end], BGR[level], 4, cv2.LINE_AA)
@@ -93,6 +100,8 @@ class CoachWindow(QWidget):
         self.begin = self._button("Begin", self._begin_clicked)
         self.pause = self._button("Pause", lambda: self._give(Command.PAUSE))
         self.next = self._button("Next", lambda: self._give(Command.NEXT))
+        self.show_again = self._button("Show again", lambda: self._give(Command.SHOW_AGAIN))
+        self.pain = self._button("I feel pain", lambda: self._give(Command.PAIN))
         self.stop = self._button("STOP (Esc)", lambda: self._give(Command.STOP))
         self.stop.setObjectName("stop")
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, lambda: self._give(Command.STOP))
@@ -104,7 +113,8 @@ class CoachWindow(QWidget):
         side.addSpacing(16)
         side.addLayout(self._angles)
         side.addStretch()
-        for button in (self.begin, self.pause, self.next, self.stop):
+        for button in (self.begin, self.pause, self.next, self.show_again, self.pain,
+                       self.stop):
             side.addWidget(button)
         left = QVBoxLayout()
         left.addWidget(self._video, stretch=1)
@@ -121,7 +131,8 @@ class CoachWindow(QWidget):
 
     def show_observation(self, observation: Observation) -> None:
         near_only = any(name.startswith("near_") for name in self._shown_angles)
-        image = draw(observation, self._mirror, self._level, near_only)
+        image = draw(observation, self._mirror, self._level, near_only,
+                     legs=any("knee" in name for name in self._shown_angles))
         height, width = image.shape[:2]
         picture = QImage(image.data, width, height, 3 * width, QImage.Format.Format_BGR888)
         self._video.setPixmap(QPixmap.fromImage(picture).scaled(
@@ -164,6 +175,8 @@ class CoachWindow(QWidget):
                                           State.SUMMARY))
         self.pause.setEnabled(p.state in ACTIVE)
         self.next.setEnabled(p.state in ACTIVE)
+        self.show_again.setEnabled(p.state in CAN_SHOW_AGAIN)
+        self.pain.setEnabled(p.state in ACTIVE or p.state is State.PAUSED)
 
     def _button(self, text, clicked):
         button = QPushButton(text)

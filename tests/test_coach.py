@@ -7,7 +7,7 @@ from conftest import TOLERANCES, make_spec, observe
 from nao_coach.config import CoachingConfig
 from nao_coach.core.coach import Coach
 from nao_coach.core.events import (
-    BodySeen, CameraFailed, Command, CommandGiven, EventBus, RobotFailed,
+    BalanceLost, BodySeen, CameraFailed, Command, CommandGiven, EventBus, RobotFailed,
 )
 from nao_coach.core.interfaces import Speaker, Urgency
 from nao_coach.core.state_machine import State
@@ -277,3 +277,83 @@ def test_no_exercises(robot):
     session.give(Command.BEGIN)
     assert session.state is State.IDLE
     assert session.said == ["There is no exercise yet."]
+
+
+def test_pain_ends_the_session(slow_robot):
+    session = Session(slow_robot)
+    session.start_demo()
+    session.give(Command.PAIN)
+    assert session.state is State.EMERGENCY_STOP
+    assert "rest" in session.said[-1]
+    session.give(Command.BEGIN)
+    assert session.state is State.EMERGENCY_STOP
+
+
+def test_show_again_during_a_set_keeps_the_count(session):
+    session.start_exercise()
+    session.see(*MOVEMENT, 40, 80)
+    session.give(Command.SHOW_AGAIN)
+    assert session.state is State.DEMO
+    session.wait_for(State.EXERCISE)
+    session.see(80, 40, 10)  # the interrupted repetition is forgotten
+    assert session.coach.progress().reps == 1
+    session.see(*MOVEMENT)
+    assert session.state is State.SUMMARY
+
+
+def test_show_again_during_a_rest_leads_to_the_next_set(robot):
+    session = Session(robot, sets=2)
+    session.start_exercise()
+    session.see(*MOVEMENT, *MOVEMENT)
+    assert session.state is State.REST
+    session.give(Command.SHOW_AGAIN)
+    session.wait_for(State.EXERCISE)
+    progress = session.coach.progress()
+    assert (progress.set_number, progress.reps) == (2, 0)
+
+
+def test_show_again_without_a_session_only_shows_the_exercise(slow_robot):
+    session = Session(slow_robot)
+    session.give(Command.SHOW_AGAIN)
+    time.sleep(0.5)
+    assert slow_robot.positions["LShoulderRoll"] > 5
+    session.bus.dispatch()
+    assert session.state is State.IDLE
+
+
+def test_show_again_restarts_a_demonstration(slow_robot):
+    session = Session(slow_robot)
+    session.start_demo()
+    time.sleep(0.3)
+    session.give(Command.SHOW_AGAIN)
+    assert session.state is State.DEMO
+    session.wait_for(State.EXERCISE)
+
+
+@pytest.mark.parametrize("with_session", [True, False])
+def test_after_a_fall_nao_stops_and_can_be_reset(with_session):
+    lost = []
+    robot = FakeRobot(TOLERANCES, on_balance_lost=lambda reason: (
+        lost.append(reason), session.bus.publish(BalanceLost(reason))), real_time=True)
+    session = Session(robot)
+    robot.connect()
+    try:
+        if with_session:
+            session.start_demo()
+        else:
+            session.give(Command.SHOW_AGAIN)
+        time.sleep(0.3)
+        robot.lean = 40
+        session.wait_for(State.EMERGENCY_STOP)
+        time.sleep(0.3)
+        assert robot.eyes is EyeColor.RED
+        assert "lost my balance" in session.said[-1]
+        assert len(lost) == 1  # told once, not on every reading
+        session.give(Command.RESET)
+        assert session.state is State.IDLE
+        time.sleep(0.3)
+        assert robot.lean == 0 and robot.eyes is EyeColor.NEUTRAL
+        session.start_demo()
+        session.wait_for(State.EXERCISE)
+    finally:
+        robot.close()

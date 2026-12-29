@@ -16,7 +16,7 @@ from pathlib import Path
 from nao_coach.config import ROOT, Config, load_config
 from nao_coach.core.coach import Coach
 from nao_coach.core.events import (
-    BodySeen, CameraFailed, EventBus, ExerciseChosen, RobotFailed, StateChanged,
+    BalanceLost, BodySeen, CameraFailed, EventBus, ExerciseChosen, RobotFailed, StateChanged,
 )
 from nao_coach.core.interfaces import PoseSource, RobotController, Speaker, Urgency
 from nao_coach.core.log import setup_logging
@@ -38,16 +38,18 @@ class SilentSpeaker(Speaker):
         log.info("NAO: %s", text)
 
 
-def create_robot(config, on_failure=lambda error: None) -> RobotController:
+def create_robot(config, on_failure=lambda error: None,
+                 on_balance_lost=lambda reason: None) -> RobotController:
     tolerances = Tolerances(config.moving_tolerance_deg, config.settled_tolerance_deg,
                             config.settle_timeout_s)
     if config.kind == "fake":
         from nao_coach.robot.fake import FakeRobot
 
-        return FakeRobot(tolerances, on_failure, real_time=True)
+        return FakeRobot(tolerances, on_failure, on_balance_lost, real_time=True)
     from nao_coach.robot.coppelia import CoppeliaRobot
 
-    return CoppeliaRobot(ROOT / config.scene, config.call_timeout_s, tolerances, on_failure)
+    return CoppeliaRobot(ROOT / config.scene, config.call_timeout_s, tolerances, on_failure,
+                         on_balance_lost)
 
 
 def create_source(config: Config, video: Path | None, on_failure) -> PoseSource:
@@ -97,7 +99,8 @@ def run(config: Config, exercises, video: Path | None) -> int:
     app = QApplication(sys.argv[:1])
     bus = EventBus()
     speaker = create_speaker(config)
-    robot = create_robot(config.robot, lambda error: bus.publish(RobotFailed(str(error))))
+    robot = create_robot(config.robot, lambda error: bus.publish(RobotFailed(str(error))),
+                         lambda reason: bus.publish(BalanceLost(reason)))
     source = create_source(config, video, lambda text: bus.publish(CameraFailed(text)))
     try:
         robot.connect()

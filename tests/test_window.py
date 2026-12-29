@@ -56,6 +56,16 @@ def test_buttons_give_their_commands(window):
     assert window.click_and_get(window.begin) == [Command.BEGIN]
 
 
+@pytest.mark.parametrize("state, again, pain", [
+    (State.IDLE, True, False), (State.DEMO, True, True), (State.EXERCISE, True, True),
+    (State.REST, True, True), (State.PAUSED, False, True),
+    (State.EMERGENCY_STOP, False, False)])
+def test_show_again_and_pain(window, state, again, pain):
+    window.show_progress(Progress(state))
+    assert window.click_and_get(window.show_again) == [Command.SHOW_AGAIN] * again
+    assert window.click_and_get(window.pain) == [Command.PAIN] * pain
+
+
 @pytest.mark.parametrize("state", list(State))
 def test_stop_works_in_every_state(window, state):
     window.show_progress(Progress(state))
@@ -93,6 +103,12 @@ def test_the_hidden_side_is_not_drawn():
     seen = replace(observation(), near_side="left")
     image = draw(seen, False, "info", near_only=True)
     assert image[50, 150].any() and not image[25, 50].any()
+
+
+def test_legs_are_drawn_only_when_the_exercise_needs_them():
+    seen = replace(observation(), points={"left_knee": (0.75, 0.5)})
+    assert not draw(seen, False, "info").any()
+    assert draw(seen, False, "info", legs=True)[50, 150].any()
 
 
 def test_hidden_angles_are_shown_as_hidden(window):

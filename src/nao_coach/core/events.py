@@ -23,6 +23,8 @@ class Command(Enum):
     PAUSE = auto()
     STOP = auto()
     RESET = auto()
+    SHOW_AGAIN = auto()  # replay the demonstration
+    PAIN = auto()  # the user feels pain: end the session
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ class CommandGiven:
 
     @property
     def urgent(self) -> bool:
-        return self.command is Command.STOP
+        return self.command in (Command.STOP, Command.PAIN)
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,14 @@ class DemoFinished:
 @dataclass(frozen=True)
 class RobotFailed:
     message: str
+    urgent = True
+
+
+@dataclass(frozen=True)
+class BalanceLost:
+    """NAO is falling or has fallen. It has already stopped its movement."""
+
+    reason: str
     urgent = True
 
 

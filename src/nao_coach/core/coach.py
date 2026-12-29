@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from nao_coach.coaching.tracker import SetTracker, reposition_message
 from nao_coach.config import CoachingConfig
 from nao_coach.core.events import (
-    BodySeen, CameraFailed, Command, CommandGiven, DemoFinished, EventBus, Progress,
+    BalanceLost, BodySeen, CameraFailed, Command, CommandGiven, DemoFinished, EventBus, Progress,
     RobotFailed, StateChanged,
 )
 from nao_coach.core.interfaces import RobotController, Speaker, Urgency
@@ -34,7 +34,7 @@ REPEAT_REQUEST_S = 6  # how often to repeat "please step back"
 class Coach:
     def __init__(self, bus: EventBus, robot: RobotController, speaker: Speaker,
                  exercises: Mapping[str, ExerciseSpec], plan: Sequence[PlannedExercise],
-                 config: CoachingConfig, clock=time.monotonic):
+                 config: CoachingConfig, clock=time.perf_counter):
         self._bus = bus
         self._robot = robot
         self._speaker = speaker
@@ -50,12 +50,14 @@ class Coach:
         self._last_request = float("-inf")
         self._rest_ends = 0.0
         self._total_reps = self._total_attempts = 0
+        self._demo = None  # the future of the demonstration being played
+        self._continue_set = False  # go on with the same set after the demonstration
         self._message, self._level = "Press Begin to start.", "info"
         self.machine = StateMachine(on_change=self._state_changed)
         for event_type, handler in {
             CommandGiven: self._on_command, DemoFinished: self._on_demo_finished,
             RobotFailed: self._on_robot_failed, CameraFailed: self._on_camera_failed,
-            BodySeen: self._on_body_seen,
+            BodySeen: self._on_body_seen, BalanceLost: self._on_balance_lost,
         }.items():
             bus.subscribe(event_type, handler)
 
@@ -100,7 +102,7 @@ class Coach:
     # Commands
 
     def _on_command(self, event: CommandGiven):
-        if event.command is Command.STOP:
+        if event.command in (Command.STOP, Command.PAIN):
             self._robot.stop()  # first, and in every state
         try:
             {
@@ -108,7 +110,9 @@ class Coach:
                 Command.NEXT: self._next,
                 Command.PAUSE: self._pause,
                 Command.STOP: self._emergency_stop,
-                Command.RESET: self.machine.reset,
+                Command.RESET: self._reset,
+                Command.SHOW_AGAIN: self._show_again,
+                Command.PAIN: self._pain,
             }[event.command]()
         except InvalidTransition as error:
             log.info("ignored %s: %s", event.command.name, error)
@@ -122,6 +126,8 @@ class Coach:
         if self.state is State.IDLE and not self._plan:
             self._tell("There is no exercise yet.", "problem")
             return
+        if self.state is State.IDLE:
+            self._robot.stop()  # it may still be showing the exercise
         self.machine.go_to(State.PROFILE)
         # Stage 7 asks for a profile and creates the plan. Until then the plan
         # comes from config.yaml, so there is nothing to wait for.
@@ -151,6 +157,31 @@ class Coach:
         self.machine.emergency_stop()
         self._tell("Stopped.", "problem", Urgency.HIGH)
 
+    def _pain(self):
+        self.machine.emergency_stop()
+        self._tell("I stopped the session. Please rest. If the pain does not go away, "
+                   "ask a doctor.", "problem", Urgency.HIGH)
+
+    def _reset(self):
+        self.machine.reset()
+        self._robot.reset()
+
+    def _show_again(self):
+        if self.state in (State.IDLE, State.SUMMARY) and self._plan:
+            self._robot.stop()
+            self._start_demo()  # only to look at; no set follows
+        elif self.state is State.DEMO:
+            self._robot.stop()
+            self._start_demo()
+        elif self.state is State.EXERCISE:
+            self._continue_set = True
+            self.machine.go_to(State.DEMO)
+        elif self.state is State.REST and self._set < self._plan[self._index].sets:
+            self._set += 1  # the rest ends here; the next set follows
+            self.machine.go_to(State.DEMO)
+        else:
+            raise InvalidTransition(f"there is nothing to show again in {self.state.name}")
+
     # States
 
     def _state_changed(self, old: State, new: State):
@@ -165,6 +196,7 @@ class Coach:
             self._index, self._set = 0, 1
             self._total_reps = self._total_attempts = 0
             self._tracker = None
+            self._continue_set = False
         elif new is State.POSITIONING:
             self._visible_since = None
             self._last_request = self._clock()
@@ -172,6 +204,8 @@ class Coach:
         elif new is State.DEMO:
             self._start_demo()
         elif new is State.EXERCISE:
+            resumed = resumed or self._continue_set
+            self._continue_set = False
             if resumed:
                 self._tracker.interrupt()
             else:
@@ -200,19 +234,22 @@ class Coach:
         except RobotError as error:
             self._bus.publish(RobotFailed(str(error)))
             return
+        self._demo = future
         future.add_done_callback(self._demo_done)
 
     def _demo_done(self, future):
         """Called from the robot's thread. Failures arrive as RobotFailed."""
-        if future.exception() is None and future.result().completed:
+        if (future is self._demo and future.exception() is None
+                and future.result().completed):
             self._bus.publish(DemoFinished(future.result()))
 
     def _on_demo_finished(self, event: DemoFinished):
         if self.state is not State.DEMO:
             return  # paused or stopped just as it finished
         r = event.result
-        log.info("demo: lag up to %.1f deg while moving, error %.2f deg once settled (%s)",
-                 r.largest_lag, r.settled_error, r.worst_joint)
+        log.info("demo: lag up to %.1f deg while moving, error %.2f deg once settled (%s), "
+                 "torso tilt up to %.1f deg", r.largest_lag, r.settled_error,
+                 r.worst_joint, r.largest_tilt)
         if not r.within_tolerance:
             log.warning("the demonstration was not accurate: %s", r)
         self.machine.go_to(State.EXERCISE)
@@ -306,6 +343,13 @@ class Coach:
     def _on_robot_failed(self, event: RobotFailed):
         log.error("%s", event.message)
         self._stop_because(event.message)
+
+    def _on_balance_lost(self, event: BalanceLost):
+        log.error("NAO lost its balance: %s", event.reason)
+        if self.state is not State.EMERGENCY_STOP:
+            self.machine.emergency_stop(from_idle=True)
+        self._tell("I lost my balance and stopped. Press Reset, and I will stand up again.",
+                   "problem", Urgency.HIGH)
 
     def _on_camera_failed(self, event: CameraFailed):
         log.error("%s", event.message)
