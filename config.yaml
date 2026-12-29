@@ -6,6 +6,30 @@ robot:
   moving_tolerance_deg: 20    # expected lag behind the command while moving
   settled_tolerance_deg: 2    # accuracy required once the arms stand still
   settle_timeout_s: 2         # longest wait for the arms to stand still
+camera:
+  index: 0
+  width: 640
+  height: 480
+  mirror_preview: true        # show the video like a mirror; measuring is not affected
+  input_is_mirrored: false    # set to true only if the camera itself mirrors its image
+vision:
+  model: models/pose_landmarker_full.task
+  visible_from: 0.65          # confidence at which a body point counts as visible
+  hidden_below: 0.45          # and at which it counts as hidden again (hysteresis)
+  smoothing_hz: 1.5           # lower = smoother but slower, when standing still
+  smoothing_speed: 0.05       # higher = follows fast movement more closely
+coaching:                     # thresholds of each exercise are in its own file
+  mistake_frames: 8           # a mistake must last this long (about 0.3 s at 30 FPS)
+  unsure_frames: 5            # hidden frames before counting and correcting pause
+  cooldown_s: 4               # shortest time between two corrections
+  positioned_s: 1             # how long the user must be fully visible to begin
+session:                      # until Stage 7 plans the workout
+  sets: 2
+  reps: 8
+  rest_s: 20
+speech:
+  enabled: true
+  rate: 0                     # -10 (slow) to 10 (fast)
 logging:
   level: INFO
   folder: logs

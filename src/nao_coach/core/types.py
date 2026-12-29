@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
+from typing import Any
 
 JointAngles = Mapping[str, float]  # NAO joint name -> angle
 BodyAngles = Mapping[str, float]  # human angle name -> angle; absent if not seen
@@ -9,6 +11,13 @@ BodyAngles = Mapping[str, float]  # human angle name -> angle; absent if not see
 
 class RobotError(RuntimeError):
     """The robot or its simulator cannot continue. The message is for the user."""
+
+
+class EyeColor(Enum):
+    NEUTRAL = (0.5, 0.5, 0.5)  # the model's own grey
+    GREEN = (0.0, 1.0, 0.0)  # good
+    YELLOW = (1.0, 0.8, 0.0)  # a mistake to correct
+    RED = (1.0, 0.0, 0.0)  # stopped, or cannot see the user
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,19 @@ class MotionResult:
     settled_error: float  # largest error once settled
     worst_joint: str
     within_tolerance: bool
+
+
+@dataclass(frozen=True, eq=False)
+class Observation:
+    """What the camera saw in one frame."""
+
+    time: float  # seconds on the clock of the camera or the recording
+    captured_at: float  # time.monotonic() when the frame arrived, for latency
+    angles: BodyAngles  # smoothed; only the ones that are clearly visible
+    missing: Mapping[str, tuple[str, ...]]  # other angles -> hidden body parts
+    points: Mapping[str, tuple[float, float]]  # visible landmarks, 0 to 1
+    image: Any  # the frame as OpenCV delivers it, not mirrored
+    pose_ms: float
 
 
 @dataclass(frozen=True)

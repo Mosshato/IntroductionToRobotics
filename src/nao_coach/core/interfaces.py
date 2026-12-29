@@ -8,10 +8,18 @@ replaced without touching other modules.
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
+from enum import Enum, auto
 
 from nao_coach.core.types import (
-    BodyAngles, JointAngles, JointLimits, Keyframe, MotionResult, PlannedExercise,
+    EyeColor, JointAngles, JointLimits, Keyframe, MotionResult, Observation,
+    PlannedExercise,
 )
+
+
+class Urgency(Enum):
+    LOW = auto()  # skip it if something else is being said
+    NORMAL = auto()  # say it after what is being said
+    HIGH = auto()  # say it now and drop the rest
 
 
 class RobotController(ABC):
@@ -36,6 +44,10 @@ class RobotController(ABC):
         """Start a movement. Raises ValueError if a pose is outside the limits."""
 
     @abstractmethod
+    def set_eyes(self, color: EyeColor) -> None:
+        """Change the eye colour, also during a movement."""
+
+    @abstractmethod
     def stop(self) -> None:
         """Stop moving and hold the current pose. Cancels waiting movements."""
 
@@ -45,11 +57,28 @@ class RobotController(ABC):
 
 
 class PoseSource(ABC):
-    """Webcam or recorded video, turned into body angles."""
+    """Webcam or recorded video, turned into body angles in its own threads."""
 
     @abstractmethod
-    def latest(self) -> BodyAngles | None:
-        """Angles from the newest frame, or None if nobody is clearly visible."""
+    def start(self) -> None: ...
+
+    @abstractmethod
+    def latest(self) -> Observation | None:
+        """The newest observation, or None if there is no new one. Never waits."""
+
+    @abstractmethod
+    def close(self) -> None: ...
+
+    # Only a recording needs these. It shows a still image until a set starts.
+
+    def restart(self) -> None:
+        """Play from the beginning."""
+
+    def hold(self) -> None:
+        """Freeze on the current frame."""
+
+    def resume(self) -> None:
+        """Continue after hold()."""
 
 
 class Sensor(ABC):
@@ -62,8 +91,11 @@ class Sensor(ABC):
 
 class Speaker(ABC):
     @abstractmethod
-    def say(self, text: str) -> None:
+    def say(self, text: str, urgency: Urgency = Urgency.NORMAL) -> None:
         """Speak without blocking."""
+
+    def close(self) -> None:
+        """Stop speaking."""
 
 
 class Planner(ABC):

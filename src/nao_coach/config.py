@@ -6,7 +6,9 @@ from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, PositiveFloat, SecretStr
+from pydantic import (
+    BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat, PositiveInt, SecretStr,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,6 +26,40 @@ class RobotConfig(_Section):
     settle_timeout_s: PositiveFloat = 2
 
 
+class CameraConfig(_Section):
+    index: NonNegativeInt = 0
+    width: PositiveInt = 640
+    height: PositiveInt = 480
+    mirror_preview: bool = True
+    input_is_mirrored: bool = False
+
+
+class VisionConfig(_Section):
+    model: Path = Path("models/pose_landmarker_full.task")
+    visible_from: float = Field(0.65, gt=0, lt=1)
+    hidden_below: float = Field(0.45, gt=0, lt=1)
+    smoothing_hz: PositiveFloat = 1.5
+    smoothing_speed: PositiveFloat = 0.05
+
+
+class CoachingConfig(_Section):
+    mistake_frames: PositiveInt = 8
+    unsure_frames: PositiveInt = 5
+    cooldown_s: PositiveFloat = 4
+    positioned_s: PositiveFloat = 1
+
+
+class SessionConfig(_Section):
+    sets: PositiveInt = 2
+    reps: PositiveInt = 8
+    rest_s: PositiveInt = 20
+
+
+class SpeechConfig(_Section):
+    enabled: bool = True
+    rate: int = Field(0, ge=-10, le=10)
+
+
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     folder: Path = Path("logs")
@@ -31,6 +67,11 @@ class LoggingConfig(_Section):
 
 class Config(_Section):
     robot: RobotConfig = RobotConfig()
+    camera: CameraConfig = CameraConfig()
+    vision: VisionConfig = VisionConfig()
+    coaching: CoachingConfig = CoachingConfig()
+    session: SessionConfig = SessionConfig()
+    speech: SpeechConfig = SpeechConfig()
     logging: LoggingConfig = LoggingConfig()
     gemini_api_key: SecretStr | None = None  # only from .env; hidden when printed
 
