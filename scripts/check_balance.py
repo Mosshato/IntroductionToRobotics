@@ -52,6 +52,7 @@ class MeasuredRobot(CoppeliaRobot):
 
         def with_truth(code):
             result = run_lua(code.removesuffix("return r") + "r.truth = truth() return r")
+            result["truth"]["force"] = sum(result["feet"].values())
             self.truth.append((result["time"], result["truth"], self._balance.tilt))
             return result
 
@@ -86,8 +87,9 @@ def main():
     robot.connect()
     try:
         demo = prepare_demonstration(load_exercises()[args.exercise], robot.limits)
-        start_time, begin, _ = robot.truth[-1]
+        begin = robot.truth[-1][1]
         falls, tilts, lifts, drops, lags, errors, slides = 0, [], [], [], [], [], []
+        forces, stopped, seconds = [], 0, 0.0
         for number in range(1, args.demos + 1):
             count = len(robot.truth)
             result = robot.play(demo.keyframes).result(timeout=120)
@@ -96,24 +98,33 @@ def main():
             lifts.append(max(foot_movement(rows[0], row)[1] for row in rows))
             drops.append((rows[0]["hip"] - min(row["hip"] for row in rows)) * 1000)
             slides.append(foot_movement(rows[0], rows[-1])[0])
+            forces.append(min(row["force"] for row in rows[1:]))
             lags.append(result.largest_lag)
             errors.append(result.settled_error)
-            fell = tilts[-1] > FALLEN or not result.completed
-            falls += fell
+            seconds += robot.truth[-1][0] - robot.truth[count][0]
+            fell = False
+            if not result.completed:
+                stopped += 1
+                time.sleep(2.5)  # does it really fall, or was it a false alarm?
+                fell = robot.truth[-1][1]["tilt"] > FALLEN
+                falls += fell
             print(f"demo {number:2}: tilt {tilts[-1]:.2f} deg (sensors {result.largest_tilt:.2f}),"
                   f" hips down {drops[-1]:.0f} mm, slid {slides[-1]:.1f} mm, foot lifted "
-                  f"{lifts[-1]:.2f} mm, lag {lags[-1]:.1f}, error {errors[-1]:.2f}"
-                  + (" FELL" if fell else ""), flush=True)
-            if fell:
+                  f"{lifts[-1]:.2f} mm, feet carry at least {forces[-1]:.0f} N, lag {lags[-1]:.1f}, error {errors[-1]:.2f}"
+                  + ("" if result.completed else f" STOPPED: {lost[-1][1]};"
+                     f" {'NAO fell' if fell else 'NAO did not fall'}"), flush=True)
+            if not result.completed:
                 robot.reset()
         if tilts:
-            seconds = robot.truth[-1][0] - start_time
-            print(f"\n{args.demos} demos in {seconds:.0f} s of simulation: {falls} falls, "
-                  f"{len(lost)} balance alarms\n"
+            print(f"\n{args.demos} demos in {seconds:.0f} s of simulation: {stopped} stopped "
+                  f"by the balance alarm, {falls} of them real falls\n"
                   f"largest torso tilt {max(tilts):.2f} deg, foot lift {max(lifts):.2f} mm\n"
+                  f"the feet always carried at least {min(forces):.0f} N\n"
                   f"hips down {min(drops):.0f} to {max(drops):.0f} mm\n"
-                  f"feet slid {max(slides):.1f} mm in the worst demo, "
-                  f"{foot_movement(begin, robot.truth[-1][1])[0]:.1f} mm in total\n"
+                  f"feet slid {max(slides):.1f} mm in the worst demo"
+                  + ("" if stopped else  # a reset puts the feet back
+                     f", {foot_movement(begin, robot.truth[-1][1])[0]:.1f} mm in total")
+                  + "\n"
                   f"largest lag {max(lags):.1f} deg, settled error {max(errors):.2f} deg")
             count = len(robot.truth)
             robot.play([Keyframe({"HeadYaw": 0}, 10)]).result(timeout=60)

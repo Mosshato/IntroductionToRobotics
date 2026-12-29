@@ -42,33 +42,45 @@ NAO has lost its balance when one of these is true:
 
 | Sign | Limit | Largest value in the 20 demos |
 |---|---|---|
-| estimated torso tilt | more than 15 deg | 1.3 deg |
+| estimated torso tilt | more than 15 deg | 1.23 deg |
 | turning speed, 2 readings in a row | more than 60 deg/s | not logged; 1.3 deg/s in a separate squat to 80 deg |
-| foot force, 2 readings in a row | less than half of the weight | not logged; at least 46 of about 48 N in the same squat |
+| foot force, 2 readings in a row | less than half of the weight | never below 43 of about 48 N |
 
 It then stops the movement, turns the eyes red and tells the user. Reset restarts
 the simulation, which puts NAO back on its feet.
 
 ## Measured: 20 squat demonstrations in a row
 
-`scripts/check_balance.py --demos 20 --topple`, free balance (torso not fixed),
-one shallow squat (knee 40 deg) and one deeper squat (knee 80 deg) per demo. The
+`scripts/check_balance.py --demos 20`, free balance (torso not fixed),
+one shallow squat (knee 40 deg) and one deeper squat (knee 95 deg) per demo. The
 exact pose from the simulator is used here only to check the sensors.
 
 | | Result |
 |---|---|
 | Falls | 0 of 20 |
-| False alarms | 0 |
-| Largest real torso tilt | 0.41 deg |
-| Hips lowered | 47 to 48 mm |
-| Largest lift of a foot corner | 0.13 mm |
-| Feet slid, worst demo | 4.4 mm |
-| Feet slid, all 20 demos (283 s) | 82.6 mm |
+| Stopped by the balance alarm | 0 |
+| Largest real torso tilt | 0.30 deg |
+| Hips lowered | 66 mm |
+| Largest lift of a foot corner | 0.12 mm |
+| Feet slid, worst demo | 4.6 mm |
+| Feet slid, all 20 demos (301 s) | 84.2 mm |
 | Feet slid, standing still for 10 s | 3.7 mm |
 | Joint error once settled | at most 1.15 deg |
 
 The feet also creep at a similar rate while NAO stands still, so most of the
 sliding comes from the contact simulation and not from the squat.
+
+How the depth was chosen: the same 20 demos at other depths.
+
+| Knee | Hips lowered | Stopped by the balance alarm |
+|---|---|---|
+| 80 deg | 47 to 48 mm | 0 of 20 |
+| 95 deg (used) | 66 mm | 0 of 20 |
+| 100 deg | 73 mm | 3 of 20 |
+
+In those three demos the foot sensors read 0 N for a moment, while the real tilt
+stayed below 0.5 deg up to the alarm. Whether NAO would have fallen without the
+stop was not measured. The alarm was not made less sensitive to pass deeper squats.
 
 A fall on purpose (both ankles to -40 deg in 0.5 s): the alarm came 0.50 s after
 the push began, at a real tilt of 22 deg. NAO could move again 3.4 s after Reset.

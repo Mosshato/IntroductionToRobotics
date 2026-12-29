@@ -27,10 +27,11 @@ def leans_forward(body):
 
 # NAO. Its depth is separate from the user's target. Hips and ankles each bend
 # half as much as the knees, so the feet stay flat, the torso stays upright and
-# the hips stay above the ankles. Free balance was measured up to 115 degrees.
+# the hips stay above the ankles. 95 degrees passed 20 demos in a row; at 100
+# the balance alarm stopped 3 of 20 (see docs/sensors.md).
 
 NAO_WARM_UP = 40  # a shallow one first; NAO goes deeper only if that was stable
-NAO_DEPTH = 80
+NAO_DEPTH = 95
 
 
 def nao_pose(knees, arms):
@@ -63,8 +64,8 @@ def partial_squat() -> ExerciseSpec:
             Keyframe(STANDING, seconds=1.5),
             Keyframe(nao_pose(NAO_WARM_UP, arms=40), seconds=2),
             Keyframe(STANDING, seconds=2),
-            Keyframe(nao_pose(NAO_DEPTH, arms=10), seconds=3),
-            Keyframe(STANDING, seconds=3),
+            Keyframe(nao_pose(NAO_DEPTH, arms=10), seconds=3.5),
+            Keyframe(STANDING, seconds=3.5),
         ],
         robot_signal=lambda joints: joints.get("LKneePitch", 0),
         start_position="your legs straight",

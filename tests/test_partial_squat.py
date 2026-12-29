@@ -81,7 +81,9 @@ def test_the_robot_keeps_its_feet_flat_and_its_torso_upright():
             assert angles[0] == pytest.approx(angles[2])
 
 
-def test_nao_says_when_the_user_should_go_deeper():
-    assert prepare_demonstration(SPEC, REFERENCE_LIMITS).notice is None
-    deeper = replace(SPEC, target_angle=SPEC.target_angle + 15)
+def test_nao_compares_its_depth_with_the_target_of_the_user():
+    demo = prepare_demonstration(SPEC, REFERENCE_LIMITS)
+    assert SPEC.target_angle == 80
+    assert demo.notice.startswith("You do not need to go as deep as I do.")
+    deeper = replace(SPEC, target_angle=demo.shown_angle + 15)
     assert "go further than I do" in prepare_demonstration(deeper, REFERENCE_LIMITS).notice

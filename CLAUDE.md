@@ -5,7 +5,8 @@ CoppeliaSim demonstrates exercises, watches the user through a webcam, counts
 repetitions and corrects form in real time. Everything is in English.
 
 ## Status
-Stage 5 (partial squats, balance and falls) awaiting confirmation. Work stage by
+Stage 5 (partial squats, balance and falls) confirmed. Stage 6 not started: wait
+for the user to ask for it. Work stage by
 stage: run the tests, say what to check manually, then stop until the user
 confirms.
 
@@ -107,7 +108,9 @@ Rules:
   puts NAO back on its feet. If the legs are bent when a new movement starts, NAO
   first stands up slowly.
 - NAO's squat depth and the user's target are separate values in
-  `partial_squat.py`. "Show again" replays the demo and keeps the count of the
+  `partial_squat.py` (95 and 80 degrees). NAO goes to 95 because at 100 the balance
+  alarm stopped 3 of 20 demos; do not loosen the alarm to go deeper. NAO tells the
+  user when they need not go as deep. "Show again" replays the demo and keeps the count of the
   set; "I feel pain" ends the session like Stop.
 - Use `time.perf_counter()` for frame times and latency. `time.monotonic()` only
   advances every 15 ms on this Windows, so two frames could get the same time,
