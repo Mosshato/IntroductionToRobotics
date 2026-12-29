@@ -49,6 +49,7 @@ class MotionResult:
     settled_error: float  # largest error once settled
     worst_joint: str
     within_tolerance: bool
+    largest_tilt: float = 0.0  # of the torso, estimated from the balance sensors
 
 
 @dataclass(frozen=True, eq=False)
@@ -56,7 +57,7 @@ class Observation:
     """What the camera saw in one frame."""
 
     time: float  # seconds on the clock of the camera or the recording
-    captured_at: float  # time.monotonic() when the frame arrived, for latency
+    captured_at: float  # time.perf_counter() when the frame arrived, for latency
     angles: BodyAngles  # smoothed; only the ones that are clearly visible
     missing: Mapping[str, tuple[str, ...]]  # other angles -> hidden body parts
     points: Mapping[str, tuple[float, float]]  # visible landmarks, 0 to 1

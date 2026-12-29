@@ -52,6 +52,10 @@ class RobotController(ABC):
         """Stop moving and hold the current pose. Cancels waiting movements."""
 
     @abstractmethod
+    def reset(self) -> None:
+        """Put NAO back on its feet after it lost its balance. Otherwise do nothing."""
+
+    @abstractmethod
     def close(self) -> None:
         """Stop and disconnect."""
 

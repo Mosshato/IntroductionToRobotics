@@ -4,16 +4,19 @@ import math
 from pathlib import Path
 
 from nao_coach.core.types import EyeColor, JointLimits, RobotError
+from nao_coach.robot.balance import BalanceReading
 from nao_coach.robot.nao import REFERENCE_LIMITS
 from nao_coach.robot.simulator import Simulator, SimulatorTimeout
 from nao_coach.robot.threaded import ThreadedRobot
 
 JOINTS = tuple(REFERENCE_LIMITS)
 
-# Finds the joints once and keeps them in the global table `nao`.
+# Finds the joints and sensors once and keeps them in global tables.
 SCENE_INFO = """
     nao = {}
     eyes = {}
+    feet = {}
+    torso_sensors = {}
     local info = {path = sim.scene.path, recorder = 'missing', joints = {},
                   realtime = sim.scene.simulation.realtime}
     for _, o in ipairs(sim.scene:getObjects({types = {'joint', 'dummy'}})) do
@@ -24,7 +27,17 @@ SCENE_INFO = """
             info.recorder = o.children[1].script.enabled and 'active' or 'disabled'
         end
     end
+    for _, o in ipairs(sim.scene:getObjects({types = {'forceSensor'}})) do
+        if o.name:find('Fsr') then feet[o.name] = o end
+    end
+    info.feet = 0
+    for _ in pairs(feet) do info.feet = info.feet + 1 end
+    info.torso_sensors = 0
     for _, o in ipairs(sim.scene:getObjects({types = {'shape'}})) do
+        if o.name == 'GyroSensor' or o.name == 'Accelerometer' then
+            torso_sensors[o.name] = o
+            info.torso_sensors = info.torso_sensors + 1
+        end
         for _, mesh in ipairs(o.meshes) do
             if mesh.colorName == 'NAO_EYES' or mesh.colorName == 'NAO_EYES_LIGHT' then
                 eyes[#eyes + 1] = mesh
@@ -50,6 +63,9 @@ def check_scene(info: dict, expected: Path) -> None:
         raise RobotError(f"NAO is missing from the scene, or lacks joints: {', '.join(missing)}")
     if not info["eyes"]:
         raise RobotError("NAO's eyes were not found in the scene.")
+    if info["torso_sensors"] != 2 or info["feet"] != 8:
+        raise RobotError("NAO's balance sensors are missing. Rebuild the scene: "
+                         "python scripts/build_scene.py --force")
     if not info["realtime"]:
         raise RobotError("Real-time mode is off. Rebuild the scene: "
                          "python scripts/build_scene.py --force")
@@ -78,9 +94,24 @@ class CoppeliaRobot(ThreadedRobot):
                             for joint, angle in targets.items())
         result = self._simulator.run_lua(
             commands + " local r = {time = sim.scene.simulation.time}"
-            " for name, o in pairs(nao) do r[name] = o.joint.position end return r")
-        return result["time"], {joint: math.degrees(result[joint])
-                                for joint in JOINTS}
+            " for name, o in pairs(nao) do r[name] = o.joint.position end"
+            " r.feet = {} for name, o in pairs(feet) do"
+            " local force = o.dynamics.force r.feet[name] = force and force[3] or 0 end"
+            # Before the first step the sensors have not measured anything yet.
+            " pcall(function() r.gyro = torso_sensors.GyroSensor.customData.reading"
+            " r.acceleration = torso_sensors.Accelerometer.customData.reading end)"
+            " return r")
+        sensors = BalanceReading(
+            gyro=tuple(math.degrees(v) for v in result.get("gyro") or (0, 0, 0)),
+            acceleration=tuple(result.get("acceleration") or (0, 0, -9.81)),
+            feet=result["feet"])
+        return (result["time"],
+                {joint: math.degrees(result[joint]) for joint in JOINTS}, sensors)
+
+    def _stand_again(self):
+        # Stopping a simulation restores the scene as it was before the start.
+        self._simulator.stop()
+        self._simulator.start()
 
     def _show_eyes(self, color):
         r, g, b = color.value

@@ -10,12 +10,13 @@ import threading
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from nao_coach.core.interfaces import RobotController
 from nao_coach.core.types import (
     EyeColor, JointAngles, JointLimits, Keyframe, MotionResult, RobotError,
 )
+from nao_coach.robot.balance import BalanceMonitor, BalanceReading
 from nao_coach.robot.motion import Tolerances, play_keyframes
 
 log = logging.getLogger(__name__)
@@ -25,6 +26,13 @@ log = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 2
 LIMIT_MARGIN = 0.01  # rounding, in degrees
 _WAKE_UP = object()  # makes an idle robot thread look at the eyes
+_RESET = object()
+
+# A movement may be stopped with bent legs. The next one first stands up slowly.
+LEG_JOINTS = ("Hip", "Knee", "Ankle")
+STANDING_WITHIN = 2  # degrees
+STAND_UP_SPEED = 30  # degrees per second
+STAND_UP_SECONDS = 1.5  # at least
 
 
 @dataclass
@@ -36,16 +44,21 @@ class _Movement:
 
 class ThreadedRobot(RobotController):
     def __init__(self, tolerances: Tolerances,
-                 on_failure: Callable[[RobotError], None] = lambda error: None):
+                 on_failure: Callable[[RobotError], None] = lambda error: None,
+                 on_balance_lost: Callable[[str], None] = lambda reason: None):
         self._tolerances = tolerances
         self._on_failure = on_failure
-        self._queue: queue.Queue = queue.Queue()  # _Movement, _WAKE_UP or None
+        self._on_balance_lost = on_balance_lost
+        self._queue: queue.Queue = queue.Queue()  # _Movement, _WAKE_UP, _RESET, None
         self._lock = threading.Lock()  # guards _pending and _failure
         self._pending: list[_Movement] = []
         self._failure: RobotError | None = RobotError("The robot is not connected.")
         self._limits: dict[str, JointLimits] = {}
         self._positions: JointAngles = {}
         self._targets: JointAngles = {}
+        self._standing: JointAngles = {}  # the pose after connecting
+        self._balance = BalanceMonitor()
+        self._balance_lost = False
         self._wanted_eyes = self._shown_eyes = EyeColor.NEUTRAL
         self._thread: threading.Thread | None = None
 
@@ -56,11 +69,17 @@ class ThreadedRobot(RobotController):
         """Connect, check the robot and return its limits."""
 
     @abstractmethod
-    def _exchange(self, targets: JointAngles) -> tuple[float, JointAngles]:
-        """Send targets and return the robot's time and all joint angles."""
+    def _exchange(self, targets: JointAngles) -> tuple[
+            float, JointAngles, BalanceReading]:
+        """Send targets; return the robot's time, all joint angles and the balance
+        sensors."""
 
     @abstractmethod
     def _show_eyes(self, color: EyeColor) -> None: ...
+
+    @abstractmethod
+    def _stand_again(self) -> None:
+        """Put the robot back into the state it had after _open()."""
 
     @abstractmethod
     def _close(self, failure: RobotError | None) -> None:
@@ -106,6 +125,9 @@ class ThreadedRobot(RobotController):
             for movement in self._pending:
                 movement.cancelled.set()
 
+    def reset(self):
+        self._queue.put(_RESET)
+
     def close(self):
         self.stop()
         self._queue.put(None)
@@ -128,7 +150,7 @@ class ThreadedRobot(RobotController):
         try:
             self._limits = self._open()
             self._read({})
-            self._targets = dict(self._positions)
+            self._targets = self._standing = dict(self._positions)
             with self._lock:
                 self._failure = None
             ready.set_result(None)
@@ -165,8 +187,14 @@ class ThreadedRobot(RobotController):
             if movement is _WAKE_UP:
                 self._read({})
                 continue
-            result = play_keyframes(self._read, movement.keyframes, self._targets,
-                                    self._tolerances, movement.cancelled.is_set)
+            if movement is _RESET:
+                self._reset_if_fallen()
+                continue
+            self._balance.largest_tilt = 0.0
+            result = play_keyframes(
+                self._read, [*self._stand_up(), *movement.keyframes], self._targets,
+                self._tolerances, lambda: movement.cancelled.is_set() or self._balance_lost)
+            result = replace(result, largest_tilt=self._balance.largest_tilt)
             if not result.completed:  # stopped: hold the pose reached so far
                 self._read({joint: self._limits[joint].clamp(angle)
                             for joint, angle in self._positions.items()})
@@ -174,11 +202,35 @@ class ThreadedRobot(RobotController):
                 self._pending.remove(movement)
             movement.future.set_result(result)
 
+    def _stand_up(self) -> list[Keyframe]:
+        """The movement back to straight legs, if they are not straight now."""
+        legs = {joint: angle for joint, angle in self._standing.items()
+                if any(part in joint for part in LEG_JOINTS)}
+        bend = max(abs(self._targets[joint] - angle) for joint, angle in legs.items())
+        if bend <= STANDING_WITHIN:
+            return []
+        return [Keyframe(legs, max(STAND_UP_SECONDS, bend / STAND_UP_SPEED))]
+
+    def _reset_if_fallen(self):
+        if not self._balance_lost:
+            return
+        self._stand_again()
+        self._balance, self._balance_lost = BalanceMonitor(), False
+        self._shown_eyes = None  # the eyes have to be set again
+        self._read({})
+        self._targets = dict(self._positions)
+        log.info("NAO stands again")
+
     def _read(self, targets):
         eyes = self._wanted_eyes
         if eyes is not self._shown_eyes:
             self._show_eyes(eyes)
             self._shown_eyes = eyes
-        now, self._positions = self._exchange(targets)
+        now, self._positions, sensors = self._exchange(targets)
+        problem = self._balance.update(now, sensors)
+        if problem and not self._balance_lost:
+            self._balance_lost = True  # ends the movement, see _serve
+            self.stop()
+            self._on_balance_lost(problem)
         self._targets = {**self._targets, **targets}
         return now, self._positions

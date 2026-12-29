@@ -159,6 +159,7 @@ def test_a_failed_startup_check_is_raised_by_connect():
 
 
 GOOD_SCENE = {"path": r"C:\project\scenes\nao_coach.ttt", "recorder": "disabled", "eyes": 4,
+              "torso_sensors": 2, "feet": 8,
               "realtime": True, "joints": {name: [0, 1] for name in JOINTS}}
 
 
@@ -172,6 +173,7 @@ def test_a_good_scene_passes(tmp_path):
     ({"recorder": "active"}, "JointRecorder is active.*build_scene"),
     ({"joints": {}}, "NAO is missing"),
     ({"eyes": 0}, "eyes were not found"),
+    ({"torso_sensors": 0}, "balance sensors are missing.*build_scene"),
     ({"realtime": False}, "Real-time mode is off"),
 ])
 def test_scene_problems_have_clear_messages(tmp_path, change, message):
