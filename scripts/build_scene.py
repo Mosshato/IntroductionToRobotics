@@ -7,7 +7,9 @@ The new scene opens in its own tab. The official model file is not changed.
 import argparse
 from pathlib import Path
 
-from simulator import SCENE, connect, run_lua
+from nao_coach.config import ROOT, load_config
+from nao_coach.core.types import RobotError
+from nao_coach.robot.simulator import Simulator
 
 RECORDER = """
     for _, o in ipairs(sim.scene:getObjects({types = {'dummy'}})) do
@@ -24,10 +26,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--force", action="store_true", help="overwrite the saved scene")
     args = parser.parse_args()
-    if SCENE.exists() and not args.force:
-        raise SystemExit(f"{SCENE} already exists; use --force to overwrite it")
+    scene = ROOT / load_config().robot.scene
+    if scene.exists() and not args.force:
+        raise SystemExit(f"{scene} already exists; use --force to overwrite it")
 
-    with connect() as sim:
+    with Simulator(timeout=15) as simulator:
+        sim, run_lua = simulator.sim, simulator.run_lua
         sim.app.loadScene("", {"createNew": True})
         if sim.scene.path or sim.scene.getObjects({"types": ["joint"]}):
             raise SystemExit("the new scene is not empty; nothing was saved")
@@ -38,14 +42,17 @@ def main():
         if run_lua(RECORDER % "recorder.enabled = false") is not False:
             raise SystemExit("could not disable JointRecorder; nothing was saved")
         sim.scene.simulation.realtime = True
-        SCENE.parent.mkdir(exist_ok=True)
-        sim.scene.save(str(SCENE))
+        scene.parent.mkdir(exist_ok=True)
+        sim.scene.save(str(scene))
         # Reopen the file: this checks it and gives the open scene its path.
-        sim.app.loadScene(str(SCENE))
+        sim.app.loadScene(str(scene))
         if run_lua(RECORDER % "") is not False:
             raise SystemExit("JointRecorder is enabled again in the saved scene")
-    print(f"saved {SCENE}")
+    print(f"saved {scene}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RobotError as error:
+        raise SystemExit(error)

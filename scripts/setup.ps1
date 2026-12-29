@@ -16,6 +16,8 @@ if (-not (Test-Path $python)) {
 Write-Host 'Installing the pinned libraries...'
 & $python -m pip install --disable-pip-version-check --quiet -r (Join-Path $root 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Installing the libraries failed.' }
+& $python -m pip install --disable-pip-version-check --quiet --no-deps -e $root
+if ($LASTEXITCODE -ne 0) { throw 'Installing the project failed.' }
 
 function Get-Model($Url, $Name, $Sha256) {
     $path = Join-Path $models $Name

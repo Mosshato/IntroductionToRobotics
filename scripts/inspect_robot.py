@@ -8,7 +8,8 @@ import time
 
 import numpy as np
 
-from simulator import connect, require_nao_scene, run_lua, running_simulation
+from nao_coach.core.types import RobotError
+from nao_coach.robot.simulator import Simulator
 
 LIST_OBJECTS = """
     local result = {}
@@ -29,8 +30,8 @@ LIST_OBJECTS = """
 
 
 def main():
-    with connect() as sim:
-        require_nao_scene()
+    with Simulator(timeout=15) as simulator:
+        sim, run_lua = simulator.sim, simulator.run_lua
         objects = run_lua(LIST_OBJECTS)
         joints = [o for o in objects if o["kind"] == "joint"]
         # The finger joints below the first knuckle are all called "joint".
@@ -42,7 +43,8 @@ def main():
             print(f"  {o['name']:<15} {low:7.1f} to {high:6.1f} deg, "
                   f"now {math.degrees(o['position']):5.1f}")
 
-        with running_simulation():
+        simulator.start()
+        try:
             time.sleep(2)  # let the robot settle on its feet
             forces = run_lua("""
                 local result = {}
@@ -65,8 +67,13 @@ def main():
                 pixels = np.frombuffer(bytes(image), dtype=np.uint8)
                 print(f"  {o['name']} at height {o['height']:.3f} m: {list(resolution)}, "
                       f"{pixels.size} bytes, contrast {pixels.std():.1f}")
+        finally:
+            simulator.stop()
         print(f"{sum(o['kind'] == 'proximitySensor' for o in objects)} proximity sensors")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RobotError as error:
+        raise SystemExit(error)
