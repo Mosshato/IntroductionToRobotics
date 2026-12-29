@@ -7,7 +7,9 @@ All angles are in degrees. The specification has two separate halves:
 
 - **The human:** what the user should do and which mistakes to correct. It uses
   body angles measured by the camera, and never mentions NAO's joints.
-- **The robot:** how NAO shows it, with NAO's own joint names. Write the ideal
+- **The robot:** how NAO shows it, with NAO's own joint names. The first keyframe
+  must place all eight shoulder and elbow joints, because the arms are still in
+  the pose of the previous exercise (a test checks this). Write the ideal
   movement. If a joint cannot go that far, it stops at its limit and NAO tells
   the user that their target is higher.
 
@@ -24,7 +26,8 @@ from nao_coach.exercises import (
 def raised(angle):
     """NAO with both arms raised sideways by `angle` degrees."""
     return {"LShoulderPitch": 90, "RShoulderPitch": 90,
-            "LShoulderRoll": angle, "RShoulderRoll": -angle}
+            "LShoulderRoll": angle, "RShoulderRoll": -angle,
+            "LElbowYaw": 0, "RElbowYaw": 0, "LElbowRoll": -5, "RElbowRoll": 5}
 
 
 @register_exercise("example_raise")
@@ -78,6 +81,8 @@ Check that it was found:
 | `form_rules` | mistakes; priority 1 is the most important |
 | `incomplete_rep` | what to say after an incomplete repetition |
 | `robot_keyframes` | NAO's poses and the seconds to reach each one |
+| `start_position` | optional; completes "Start with ...". The default is "your arms down" |
+| `incomplete_return` | optional; what to say if the user goes up again without returning to `bottom`. Such a movement does not count |
 | `robot_signal` | NAO's joint angles -> the same scale as `rep_signals` |
 
 ## Which repetitions count
@@ -101,11 +106,16 @@ Available now, listed in `ANGLE_POINTS` in `src/nao_coach/vision/angles.py`:
 |---|---|
 | `left_arm_raise`, `right_arm_raise` | 0 = arm along the body, 90 = shoulder height |
 | `left_elbow`, `right_elbow` | 180 = straight arm |
+| `near_arm_raise`, `near_elbow` | the same, for the arm nearest the camera |
 
-Left and right are the user's own, also when the preview is mirrored. An
+Left and right are the user's own, also when the preview is mirrored.
+
+For an exercise in side view, use only the `near_` angles in `needs`. They exist
+only while the user stands sideways. Until then nothing is counted, and NAO says
+which way to turn. The other arm is hidden, so it is neither judged nor drawn. An
 exercise that needs an angle that is not listed yet has to add it there; that is
 the only reason to touch another file.
 
-`src/nao_coach/exercises/lateral_raise.py` is a complete real exercise, with the
-reason for each threshold.
+`src/nao_coach/exercises/` has real exercises, with the reason for each
+threshold: `lateral_raise.py`, `overhead_press.py` and `biceps_curl.py`.
 `tests/test_adding_an_exercise.py` runs the example above, so it always works.

@@ -5,7 +5,7 @@ CoppeliaSim demonstrates exercises, watches the user through a webcam, counts
 repetitions and corrects form in real time. Everything is in English.
 
 ## Status
-Stage 3 (lateral raises, end to end) awaiting confirmation. Work stage by stage: run the tests, say what to
+Stage 4 (overhead press, biceps curls) awaiting confirmation. Work stage by stage: run the tests, say what to
 check manually, then stop until the user confirms.
 
 ## Commands (PowerShell, from the repository root)
@@ -18,7 +18,7 @@ check manually, then stop until the user confirms.
     .venv\Scripts\python -m nao_coach --robot fake       # webcam, no CoppeliaSim
     .venv\Scripts\python -m nao_coach --video recordings\NAME.mp4   # clip as the user
     .venv\Scripts\python scripts\record_clip.py NAME --seconds 30   # into recordings\
-    .venv\Scripts\python scripts\analyze_clip.py recordings\NAME.mp4  # count, no window
+    .venv\Scripts\python scripts\analyze_clip.py recordings\NAME.mp4 --exercise biceps_curl
     .venv\Scripts\python -m nao_coach --list-exercises
 
 With CoppeliaSim open:
@@ -44,7 +44,8 @@ Change `requirements.in`, then regenerate the pinned `requirements.txt`:
   `fake.py` (only connect and exchange angles), `simulator.py` (ZMQ calls with
   timeouts), `demonstration.py` (fits an exercise to NAO's limits), `nao.py`.
 - `vision/`: `sources.py` (webcam or clip, own threads), `pose.py` (MediaPipe,
-  confidence, smoothing), `angles.py` (body angles), `smoothing.py`.
+  confidence, smoothing), `angles.py` (body angles), `orientation.py` (which way
+  the user is turned), `smoothing.py`.
 - `coaching/`: `rep_counter.py`, `tracker.py` (one set: reps, mistakes, which
   correction to give). Only angles and an ExerciseSpec, no camera or robot.
 - `audio/speech.py` (own thread), `ui/window.py` (PySide6; only displays and
@@ -123,6 +124,16 @@ Rules:
   confirmed mistake is remembered until the rep ends and makes it invalid, unless
   its rule has `invalidates_rep=False`. The logic is in `coaching/tracker.py` and
   knows no specific exercise.
+- Side view: the turn comes from the 3D shoulder landmarks. The user is sideways
+  within 30 degrees of 90, until more than 45 away. Either side may face the
+  camera. The `near_` angles exist only then, so the normal "not visible" logic
+  also stops counting until the user has turned.
+- An overhead press is measured per arm as the smaller of arm raise and elbow
+  angle, so it needs a raised upper arm and a straight elbow.
+- The exercise is chosen in the window, only between workouts. `session.exercise`
+  in `config.yaml` is the one selected at the start.
+- CoppeliaSim's "Standing Bill" is useful for synthetic side view clips. From the
+  front MediaPipe often takes him for someone seen from behind.
 - "Not counted" is always said, also during the cooldown, but the reason is left
   out if the user heard it in the same rep or within the cooldown.
 - Latency is measured from the frame's arrival in the program to the decision. It
