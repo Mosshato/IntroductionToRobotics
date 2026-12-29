@@ -44,7 +44,7 @@ class FormRule:
 
 @dataclass(frozen=True)
 class IncompleteRep:
-    """What to say after a repetition that turned back too early. It never counts."""
+    """What to say if a movement turned back too early. It never counts."""
 
     message: str
     priority: int
@@ -68,6 +68,10 @@ class ExerciseSpec:
     # applied later, and the user is told if NAO cannot reach target_angle.
     robot_keyframes: Sequence[Keyframe]
     robot_signal: Callable[[JointAngles], float]  # same scale, for a NAO pose
+
+    start_position: str = "your arms down"  # completes "Start with ..."
+    # If given, going up again without returning to the bottom is a mistake.
+    incomplete_return: IncompleteRep | None = None
 
     def __post_init__(self):
         if self.camera_view not in ("front", "side"):

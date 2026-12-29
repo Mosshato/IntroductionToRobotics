@@ -5,14 +5,16 @@ import random
 from dataclasses import replace
 
 import pytest
+from conftest import CONFIG, FPS, SyntheticSet
 
-from nao_coach.coaching.tracker import SetTracker, reposition_message
-from nao_coach.config import CoachingConfig
+from nao_coach.coaching.tracker import reposition_message
 from nao_coach.exercises import load_exercises
 
-FPS = 30
-CONFIG = CoachingConfig(mistake_frames=8, unsure_frames=5, cooldown_s=4)
 SPEC = load_exercises()["lateral_raise"]
+
+
+def Set(spec=SPEC):
+    return SyntheticSet(spec)
 
 
 def body(left=15.0, right=None, elbow=165.0):
@@ -26,29 +28,6 @@ def rep(left=90.0, right=None, elbow=165.0, seconds=3.0):
     for i in range(frames + 1):
         part = (1 - math.cos(2 * math.pi * i / frames)) / 2
         yield body(15 + (left - 15) * part, 15 + (right - 15) * part, elbow)
-
-
-class Set:
-    def __init__(self, spec=SPEC):
-        self.tracker = SetTracker(spec, CONFIG)
-        self.frame = 0
-        self.updates = []
-
-    def play(self, *movements):
-        for movement in movements:
-            for angles in movement:
-                self.updates.append(self.tracker.update(angles, self.frame / FPS))
-                self.frame += 1
-        return self
-
-    @property
-    def said(self):
-        return [u.speech for u in self.updates if u.speech]
-
-    @property
-    def result(self):
-        """(correct repetitions, attempts)"""
-        return self.tracker.reps, self.tracker.attempts
 
 
 def test_correct_repetitions_are_counted_without_corrections():

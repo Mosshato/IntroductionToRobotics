@@ -44,6 +44,7 @@ def elbows_bent(body):
 def nao_arms(raised):
     return {"LShoulderPitch": 90, "RShoulderPitch": 90,
             "LShoulderRoll": raised, "RShoulderRoll": -raised,
+            "LElbowYaw": 0, "RElbowYaw": 0,
             "LElbowRoll": -10, "RElbowRoll": 10}
 
 

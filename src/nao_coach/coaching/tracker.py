@@ -13,7 +13,9 @@ from nao_coach.config import CoachingConfig
 from nao_coach.core.types import BodyAngles
 from nao_coach.exercises import ExerciseSpec, FormRule, IncompleteRep
 
-INCOMPLETE = "incomplete"  # the name of the "turned back too early" mistake
+# Names of the mistakes that are not form rules.
+INCOMPLETE = "incomplete"  # turned back before the top
+INCOMPLETE_RETURN = "incomplete_return"  # went up again before the bottom
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,10 @@ class SetTracker:
     def __init__(self, spec: ExerciseSpec, config: CoachingConfig):
         self._spec = spec
         self._config = config
-        self._counter = RepCounter(spec.rep_thresholds)
+        self._counter = RepCounter(spec.rep_thresholds, config.mistake_frames)
+        self._return_rule = spec.incomplete_return and FormRule(
+            INCOMPLETE_RETURN, lambda body: False, spec.incomplete_return.message,
+            spec.incomplete_return.priority)
         self._wrong_frames = Counter()
         self._rep_mistakes: dict[str, FormRule] = {}  # confirmed in this repetition
         self._rep_started = 0.0
@@ -63,6 +68,9 @@ class SetTracker:
         if self._counter.moving and not was_moving:
             self._rep_started = time
         confirmed = self._confirmed_mistakes(angles)
+        if (self._return_rule and self._counter.returned_early
+                and INCOMPLETE_RETURN not in self._rep_mistakes):
+            confirmed.append(self._return_rule)
         if self._counter.moving:
             # Remembered until the repetition ends, also if it is fixed earlier.
             self._rep_mistakes.update(
@@ -146,9 +154,26 @@ class SetTracker:
 
 
 def reposition_message(needs, missing: Mapping[str, tuple[str, ...]],
-                       anything_visible: bool) -> str:
+                       anything_visible: bool, turn: float | None = None) -> str:
     """How to ask the user to move so that the angles in `needs` are visible."""
     if not anything_visible:
         return "I cannot see you. Please stand in front of the camera."
     parts = sorted({part for name in needs for part in missing.get(name, ())})
+    if "side view" in parts and turn is not None:
+        return turn_message(turn)
     return f"I cannot see your {' and '.join(parts)}. Please step back."
+
+
+def turn_message(turn: float) -> str:
+    """Which way to turn to stand sideways. `turn` as in Observation."""
+    # Either side is fine. Continue the way the user has already turned; from
+    # the front, ask for the left side.
+    near, onwards, back = (("left", "right", "left") if turn > -20
+                           else ("right", "left", "right"))
+    if abs(turn) > 90:
+        how = f"Turn back a little to your {back}"
+    elif abs(turn) > 20:
+        how = f"Turn further to your {onwards}"
+    else:
+        how = f"Turn to your {onwards}"
+    return f"{how}, until your {near} side faces the camera."
