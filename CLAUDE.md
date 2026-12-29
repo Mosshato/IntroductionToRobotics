@@ -5,7 +5,7 @@ CoppeliaSim demonstrates exercises, watches the user through a webcam, counts
 repetitions and corrects form in real time. Everything is in English.
 
 ## Status
-Stage 0 (setup) in progress. Work stage by stage: run the tests, say what to
+Stage 0 (setup) complete. Next: Stage 1 (NAO in simulation). Work stage by stage: run the tests, say what to
 check manually, then stop until the user confirms.
 
 ## Commands (PowerShell, from the repository root)
@@ -31,16 +31,34 @@ planner, audio, ui and evaluation; plus `scenes/`, `tests/`, `docs/`, `scripts/`
 
 ## Decisions
 - Python 3.12: required by the CoppeliaSim client and supported by MediaPipe.
-- CoppeliaSim Edu 4.11.0 rev2 with `coppeliasim-python` (ZeroMQ remote API
-  version 2, `import sim`), which the 4.11 manual recommends. The version 1
+- Simulator: CoppeliaSim Edu 4.11.0 rev2 (reports 4.11.0.2), installed in
+  `C:\Program Files\CoppeliaRobotics\CoppeliaSimEdu`. It includes
+  `models\robots\mobile\NAO.ttm`.
+- Client: `coppeliasim-python` 4.11.0.post2 (ZeroMQ remote API version 2,
+  `import sim`, port 24020), which the 4.11 manual recommends. The version 1
   client is deprecated; use it only if a real test fails, and record why here.
+- Stepping in the version 2 client (measured on 4.11.0.2): from top-level code,
+  `setStepping(True)` and `step()` do not hold the simulation; the clock keeps
+  running. Inside a callback registered with
+  `registerCallback('sysCall_thread', f, True)` each `step()` advances exactly
+  one 0.05 s step and the clock waits between steps. Follow
+  `programming\zmqRemoteApi-2\examples\simpleExample2.py`.
+- The live coach uses normal real-time simulation, unless Stage 1 shows that
+  stepping is needed.
+- An open dialog in CoppeliaSim can stop the remote API from answering. Every
+  simulator call needs a timeout (`client.callEx(..., timeout=5)`) that ends in
+  a clear error; plain `client.call` waits for up to a minute.
 - The scene is our own, built from the official `NAO.ttm`. Never commit or reuse
   the lab scene.
 - If OpenCV or NumPy causes problems with MediaPipe, pin an older stable
   version; do not add workarounds.
 - Install only `opencv-contrib-python` (a MediaPipe dependency), never
   `opencv-python` as well: both provide `cv2`.
-- Voice commands use Vosk, behind an interface so it can be replaced.
+- Voice commands use Vosk, behind an interface so it can be replaced. The words
+  are begin, stop, pause and next: "begin" replaces "start", which was not
+  recognised in the first live test. Test with the user's real voice in Stage 6.
+- "stop" must always work and takes priority over everything else. Every voice
+  command has an equivalent button in the UI.
 
 ## Working rules
 - Do not guess APIs, versions, paths or joint names. Check the official docs and
