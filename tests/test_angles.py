@@ -2,7 +2,8 @@ import math
 
 import pytest
 
-from nao_coach.vision.angles import body_angles, missing_angles
+from nao_coach.vision.angles import add_near_side, body_angles, missing_angles
+from nao_coach.vision.orientation import NearSide, turn_angle
 from nao_coach.vision.smoothing import OneEuroFilter
 
 
@@ -51,7 +52,40 @@ def test_hidden_points_remove_only_the_angles_that_need_them():
     del points["left_hip"], points["right_wrist"]
     assert set(body_angles(points)) == {"left_elbow"}
     assert missing_angles(points) == {
-        "left_arm_raise": ("hips",), "right_arm_raise": ("hips",), "right_elbow": ("arms",)}
+        "left_arm_raise": ("hips",), "right_arm_raise": ("hips",), "right_elbow": ("arms",),
+        "near_arm_raise": ("side view",), "near_elbow": ("side view",)}
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_the_near_side_is_measured_alone(side):
+    points = {name: point for name, point in person(left=20, right=60, elbow=70).items()
+              if name.startswith(side)}  # the other side is hidden
+    points = add_near_side(points, side)
+    angles = body_angles(points)
+    assert angles["near_elbow"] == pytest.approx(70)
+    assert "near_arm_raise" in angles
+    assert "near_elbow" not in missing_angles(points, side)
+
+
+def test_a_hidden_near_hand():
+    points = person()
+    del points["left_wrist"]
+    missing = missing_angles(add_near_side(points, "left"), "left")
+    assert missing["near_elbow"] == ("arms",)
+
+
+@pytest.mark.parametrize("turn", [0, 30, 90, 150, -30, -90])
+def test_turn_angle(turn):
+    a = math.radians(turn)  # half of the shoulder width is 0.2
+    x, z = 0.2 * math.cos(a), 0.2 * math.sin(a)
+    assert turn_angle((x, -z), (-x, z)) == pytest.approx(turn)
+
+
+def test_the_near_side_does_not_flicker():
+    near = NearSide()
+    turns = [0, 50, 65, 90, 50, 40, 50, None, -90, -130, -140]
+    assert [near(t) for t in turns] == [None, None, "left", "left", "left", None, None,
+                                        None, "right", "right", None]
 
 
 def test_smoothing_removes_shaking_but_follows_movement():

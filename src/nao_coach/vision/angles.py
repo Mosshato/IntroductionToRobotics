@@ -3,6 +3,9 @@
 The angles are measured in the image plane, so the user must face the camera
 (or stand sideways, for side view exercises). Movement towards the camera is
 not visible in them.
+
+"left" and "right" are the user's own. "near" is the side nearest the camera; it
+exists only while the user stands sideways, when the other side is hidden.
 """
 
 import math
@@ -18,11 +21,22 @@ ANGLE_POINTS = {
     "right_arm_raise": ("right_elbow", *SHOULDERS_AND_HIPS),
     "left_elbow": ("left_shoulder", "left_elbow", "left_wrist"),
     "right_elbow": ("right_shoulder", "right_elbow", "right_wrist"),
+    "near_arm_raise": ("near_shoulder", "near_elbow", "near_hip"),
+    "near_elbow": ("near_shoulder", "near_elbow", "near_wrist"),
 }
+SIDE_VIEW = "side view"  # what is missing when the user is not sideways
 BODY_PART = {  # how to name a landmark to the user
     "shoulder": "arms", "elbow": "arms", "wrist": "arms", "hip": "hips",
 }
-LANDMARKS = tuple(sorted({point for points in ANGLE_POINTS.values() for point in points}))
+LANDMARKS = tuple(sorted({point for points in ANGLE_POINTS.values() for point in points
+                          if not point.startswith("near_")}))
+
+
+def add_near_side(points: Mapping[str, Point], side: str | None) -> dict[str, Point]:
+    """Also give the points of the nearest side the names that start with near_."""
+    near = {name.replace(side, "near"): point for name, point in points.items()
+            if name.startswith(side)} if side else {}
+    return {**points, **near}
 
 
 def body_angles(points: Mapping[str, Point]) -> dict[str, float]:
@@ -31,10 +45,14 @@ def body_angles(points: Mapping[str, Point]) -> dict[str, float]:
             if all(point in points for point in needed)}
 
 
-def missing_angles(points: Mapping[str, Point]) -> dict[str, tuple[str, ...]]:
+def missing_angles(points: Mapping[str, Point],
+                   side: str | None = None) -> dict[str, tuple[str, ...]]:
     """The other angles, with the body parts that are hidden."""
     result = {}
     for name, needed in ANGLE_POINTS.items():
+        if name.startswith("near_") and side is None:
+            result[name] = (SIDE_VIEW,)
+            continue
         hidden = {BODY_PART[point.split("_")[1]] for point in needed if point not in points}
         if hidden:
             result[name] = tuple(sorted(hidden))
@@ -48,6 +66,8 @@ def _measure(name, p):
         return angle_between(_vector(elbow, shoulder), _vector(elbow, p[f"{side}_wrist"]))
     # arm_raise: 0 = arm along the body, 90 = shoulder height. Measured against
     # the torso, so leaning to one side does not change it.
+    if side == "near":
+        return angle_between(_vector(shoulder, p["near_hip"]), _vector(shoulder, elbow))
     down = _vector(_middle(p["left_shoulder"], p["right_shoulder"]),
                    _middle(p["left_hip"], p["right_hip"]))
     return angle_between(down, _vector(shoulder, elbow))

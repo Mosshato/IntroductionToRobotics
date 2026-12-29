@@ -62,6 +62,9 @@ class Observation:
     points: Mapping[str, tuple[float, float]]  # visible landmarks, 0 to 1
     image: Any  # the frame as OpenCV delivers it, not mirrored
     pose_ms: float
+    # 0 = facing the camera, 90 = left side to the camera, -90 = right side
+    turn: float | None = None
+    near_side: str | None = None  # "left" or "right" when the user is sideways
 
 
 @dataclass(frozen=True)
