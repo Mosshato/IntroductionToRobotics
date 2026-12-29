@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from nao_coach.core.state_machine import State
-from nao_coach.core.types import MotionResult
+from nao_coach.core.types import MotionResult, Observation
 
 
 class Command(Enum):
@@ -49,6 +49,33 @@ class DemoFinished:
 class RobotFailed:
     message: str
     urgent = True
+
+
+@dataclass(frozen=True, eq=False)
+class BodySeen:
+    """A new frame was analysed."""
+
+    observation: Observation
+
+
+@dataclass(frozen=True)
+class CameraFailed:
+    message: str
+    urgent = True
+
+
+@dataclass(frozen=True)
+class Progress:
+    """Everything the screen shows besides the video."""
+
+    state: State
+    exercise: str = ""
+    set_number: int = 0
+    sets: int = 0
+    reps: int = 0
+    target_reps: int = 0
+    message: str = ""
+    level: str = "info"  # info, good, warning or problem
 
 
 class EventBus:

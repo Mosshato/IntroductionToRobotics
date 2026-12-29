@@ -2,7 +2,8 @@ import socket
 
 import pytest
 
-from nao_coach.exercises import ExerciseSpec, Keyframe, RepThresholds
+from nao_coach.core.types import Observation
+from nao_coach.exercises import ExerciseSpec, IncompleteRep, Keyframe, RepThresholds
 from nao_coach.robot.fake import FakeRobot
 from nao_coach.robot.motion import Tolerances
 
@@ -36,11 +37,19 @@ def make_spec(shoulder=90.0, target=90.0, **changes):
     values = dict(
         display_name="Test raise",
         camera_view="front",
+        needs=["raise"],
         rep_signal=lambda body: body["raise"],
-        rep_thresholds=RepThresholds(bottom=20, top=70),
+        rep_thresholds=RepThresholds(bottom=20, attempt=40, top=70),
         target_angle=target,
         form_rules=[],
+        incomplete_rep=IncompleteRep("Higher.", priority=2),
         robot_keyframes=[Keyframe(pose(shoulder), 1), Keyframe(pose(0), 1)],
         robot_signal=lambda joints: joints["LShoulderRoll"],
     )
     return ExerciseSpec(**(values | changes))
+
+
+def observe(angles, time=0.0, captured_at=0.0, missing=None):
+    """What the camera would report for these angles."""
+    points = {"left_shoulder": (0.5, 0.5)} if angles or missing else {}
+    return Observation(time, captured_at, angles, missing or {}, points, None, 0.0)

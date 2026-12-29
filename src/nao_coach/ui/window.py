@@ -1,0 +1,148 @@
+"""The window: video with skeleton, repetitions, angles, state and buttons."""
+
+import cv2
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (
+    QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from nao_coach.core.events import Command, CommandGiven, EventBus, Progress
+from nao_coach.core.state_machine import ACTIVE, State
+from nao_coach.core.types import Observation
+
+BONES = [
+    ("left_wrist", "left_elbow"), ("left_elbow", "left_shoulder"),
+    ("right_wrist", "right_elbow"), ("right_elbow", "right_shoulder"),
+    ("left_shoulder", "right_shoulder"), ("left_hip", "right_hip"),
+    ("left_shoulder", "left_hip"), ("right_shoulder", "right_hip"),
+]
+COLORS = {"info": "#d7dce2", "good": "#4cd97b", "warning": "#ffc933", "problem": "#ff6b5e"}
+BGR = {name: tuple(int(color[i:i + 2], 16) for i in (5, 3, 1))
+       for name, color in COLORS.items()}
+STYLE = """
+    QWidget { background: #16191d; color: #e8ebee; font-size: 16px; }
+    QPushButton { background: #2b3138; border: 0; border-radius: 6px; padding: 14px; }
+    QPushButton:hover { background: #3a424b; }
+    QPushButton:disabled { color: #6b737c; background: #1f2328; }
+    QPushButton#stop { background: #b3261e; font-weight: bold; }
+    QPushButton#stop:hover { background: #d3362c; }
+"""
+
+
+def draw(observation: Observation, mirror: bool, level: str):
+    """The frame with its skeleton, as shown to the user. Measuring has already
+    happened on the original frame, so mirroring cannot swap left and right."""
+    image = cv2.flip(observation.image, 1) if mirror else observation.image.copy()
+    height, width = image.shape[:2]
+    points = {name: (round((1 - x if mirror else x) * width), round(y * height))
+              for name, (x, y) in observation.points.items()}
+    for start, end in BONES:
+        if start in points and end in points:
+            cv2.line(image, points[start], points[end], BGR[level], 4, cv2.LINE_AA)
+    for point in points.values():
+        cv2.circle(image, point, 6, (255, 255, 255), -1, cv2.LINE_AA)
+    return image
+
+
+class CoachWindow(QWidget):
+    def __init__(self, bus: EventBus, mirror: bool):
+        super().__init__()
+        self._bus = bus
+        self._mirror = mirror
+        self._level = "info"
+        self.setWindowTitle("NAO Exercise Coach")
+        self.setStyleSheet(STYLE)
+        self.resize(1100, 680)
+
+        self._video = QLabel("Waiting for the camera...")
+        self._video.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._video.setMinimumSize(640, 480)
+        self._video.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self._message = QLabel()
+        self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._message.setWordWrap(True)
+        self._message.setMinimumHeight(84)
+        self._state = QLabel()
+        self._exercise = QLabel()
+        self._reps = QLabel()
+        self._reps.setStyleSheet("font-size: 84px; font-weight: bold;")
+        self._set = QLabel()
+        self._angles = QGridLayout()
+        self._angle_labels: dict[str, QLabel] = {}
+
+        self.begin = self._button("Begin", self._begin_clicked)
+        self.pause = self._button("Pause", lambda: self._give(Command.PAUSE))
+        self.next = self._button("Next", lambda: self._give(Command.NEXT))
+        self.stop = self._button("STOP (Esc)", lambda: self._give(Command.STOP))
+        self.stop.setObjectName("stop")
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, lambda: self._give(Command.STOP))
+
+        side = QVBoxLayout()
+        for widget in (self._state, self._exercise, self._reps, self._set):
+            side.addWidget(widget)
+        side.addSpacing(16)
+        side.addLayout(self._angles)
+        side.addStretch()
+        for button in (self.begin, self.pause, self.next, self.stop):
+            side.addWidget(button)
+        left = QVBoxLayout()
+        left.addWidget(self._video, stretch=1)
+        left.addWidget(self._message)
+        layout = QHBoxLayout(self)
+        layout.addLayout(left, stretch=3)
+        layout.addLayout(side, stretch=1)
+        self.show_progress(Progress(State.IDLE))
+
+    def run_every(self, milliseconds: int, function) -> None:
+        self._timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(function)
+        self._timer.start(milliseconds)
+
+    def show_observation(self, observation: Observation) -> None:
+        image = draw(observation, self._mirror, self._level)
+        height, width = image.shape[:2]
+        picture = QImage(image.data, width, height, 3 * width, QImage.Format.Format_BGR888)
+        self._video.setPixmap(QPixmap.fromImage(picture).scaled(
+            self._video.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation))
+        for name in sorted({*observation.angles, *observation.missing}):
+            if name not in self._angle_labels:
+                row = self._angles.rowCount()
+                self._angles.addWidget(QLabel(name.replace("_", " ").capitalize()), row, 0)
+                self._angle_labels[name] = QLabel()
+                self._angles.addWidget(self._angle_labels[name], row, 1)
+            angle = observation.angles.get(name)
+            self._angle_labels[name].setText("hidden" if angle is None else f"{angle:.0f}°")
+
+    def show_progress(self, p: Progress) -> None:
+        self._level = p.level
+        self._message.setText(p.message)
+        self._message.setStyleSheet(
+            f"font-size: 28px; font-weight: bold; color: {COLORS[p.level]};")
+        self._state.setText(p.state.name.replace("_", " ").capitalize())
+        self._exercise.setText(p.exercise)
+        self._reps.setText(f"{p.reps} / {p.target_reps}" if p.target_reps else "")
+        self._set.setText(f"Set {p.set_number} of {p.sets}" if p.sets else "")
+        # After a stop, going on takes a separate, deliberate click.
+        self._begin_command = (Command.RESET if p.state is State.EMERGENCY_STOP
+                               else Command.BEGIN)
+        self.begin.setText({State.EMERGENCY_STOP: "Reset", State.PAUSED: "Continue"}
+                           .get(p.state, "Begin"))
+        self.begin.setEnabled(p.state in (State.IDLE, State.PAUSED, State.EMERGENCY_STOP,
+                                          State.SUMMARY))
+        self.pause.setEnabled(p.state in ACTIVE)
+        self.next.setEnabled(p.state in ACTIVE)
+
+    def _button(self, text, clicked):
+        button = QPushButton(text)
+        button.clicked.connect(clicked)
+        # Otherwise the space bar presses the last button again.
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        return button
+
+    def _begin_clicked(self):
+        self._give(self._begin_command)
+
+    def _give(self, command: Command):
+        self._bus.publish(CommandGiven(command))

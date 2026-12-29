@@ -1,48 +1,89 @@
 """Runs a session: reacts to events, moves the state machine, directs the robot.
 
-Everything here runs in the main loop, inside EventBus.dispatch().
+Everything here runs in the main loop, inside EventBus.dispatch() or tick(), and
+nothing here waits.
 """
 
 import logging
-from collections.abc import Sequence
+import time
+from collections.abc import Mapping, Sequence
 
+from nao_coach.coaching.tracker import SetTracker, reposition_message
+from nao_coach.config import CoachingConfig
 from nao_coach.core.events import (
-    Command, CommandGiven, DemoFinished, EventBus, RobotFailed, StateChanged,
+    BodySeen, CameraFailed, Command, CommandGiven, DemoFinished, EventBus, Progress,
+    RobotFailed, StateChanged,
 )
-from nao_coach.core.interfaces import RobotController, Speaker
+from nao_coach.core.interfaces import RobotController, Speaker, Urgency
 from nao_coach.core.state_machine import InvalidTransition, State, StateMachine
-from nao_coach.core.types import RobotError
+from nao_coach.core.types import EyeColor, Observation, PlannedExercise, RobotError
+from nao_coach.evaluation.latency import LatencyLog
 from nao_coach.exercises import ExerciseSpec
 from nao_coach.robot.demonstration import prepare_demonstration
 
 log = logging.getLogger(__name__)
 
-NEXT_STATE = {
-    State.PROFILE: State.PLAN,
-    State.PLAN: State.POSITIONING,
-    State.POSITIONING: State.DEMO,
-    State.DEMO: State.EXERCISE,
-    State.EXERCISE: State.REST,
-    State.SUMMARY: State.IDLE,
+WHERE_TO_STAND = {
+    "front": "Face the camera and step back, until I can see your arms and hips.",
+    "side": "Stand sideways to the camera and step back, until I can see you.",
 }
+REPEAT_REQUEST_S = 6  # how often to repeat "please step back"
 
 
 class Coach:
     def __init__(self, bus: EventBus, robot: RobotController, speaker: Speaker,
-                 exercises: Sequence[ExerciseSpec]):
+                 exercises: Mapping[str, ExerciseSpec], plan: Sequence[PlannedExercise],
+                 config: CoachingConfig, clock=time.monotonic):
         self._bus = bus
         self._robot = robot
         self._speaker = speaker
-        self._exercises = list(exercises)
-        self._current = 0
+        self._exercises = exercises
+        self._plan = list(plan)
+        self._config = config
+        self._clock = clock
+        self._index = 0  # exercise in the plan
+        self._set = 1
+        self._tracker: SetTracker | None = None
+        self._latency = LatencyLog()
+        self._visible_since: float | None = None
+        self._last_request = float("-inf")
+        self._rest_ends = 0.0
+        self._total_reps = 0
+        self._message, self._level = "Press Begin to start.", "info"
         self.machine = StateMachine(on_change=self._state_changed)
-        bus.subscribe(CommandGiven, self._on_command)
-        bus.subscribe(DemoFinished, self._on_demo_finished)
-        bus.subscribe(RobotFailed, self._on_robot_failed)
+        for event_type, handler in {
+            CommandGiven: self._on_command, DemoFinished: self._on_demo_finished,
+            RobotFailed: self._on_robot_failed, CameraFailed: self._on_camera_failed,
+            BodySeen: self._on_body_seen,
+        }.items():
+            bus.subscribe(event_type, handler)
 
     @property
     def state(self) -> State:
         return self.machine.state
+
+    @property
+    def tracker(self) -> SetTracker | None:
+        return self._tracker
+
+    def progress(self) -> Progress:
+        if self.state is State.IDLE or not self._plan:
+            return Progress(self.state, message=self._message, level=self._level)
+        planned = self._plan[self._index]
+        return Progress(self.state, self._spec.display_name, self._set, planned.sets,
+                        self._tracker.reps if self._tracker else 0, planned.reps,
+                        self._message, self._level)
+
+    def tick(self) -> None:
+        """Called regularly by the main loop."""
+        if self.state is State.REST:
+            left = self._rest_ends - self._clock()
+            if left <= 0:
+                self._after_rest()
+            else:
+                self._show(f"Rest: {left:.0f} s", "info")
+
+    # Commands
 
     def _on_command(self, event: CommandGiven):
         if event.command is Command.STOP:
@@ -61,19 +102,30 @@ class Coach:
     def _begin(self):
         if self.state is State.PAUSED:
             self.machine.resume()
-        else:
-            self._current = 0
-            self.machine.go_to(State.PROFILE)
+            return
+        if self.state is State.SUMMARY:
+            self.machine.go_to(State.IDLE)
+        if self.state is State.IDLE and not self._plan:
+            self._tell("There is no exercise yet.", "problem")
+            return
+        self.machine.go_to(State.PROFILE)
+        # Stage 7 asks for a profile and creates the plan. Until then the plan
+        # comes from config.yaml, so there is nothing to wait for.
+        self.machine.go_to(State.PLAN)
+        self.machine.go_to(State.POSITIONING)
 
     def _next(self):
-        if self.state is State.DEMO:
+        if self.state is State.POSITIONING:
+            self.machine.go_to(State.DEMO)
+        elif self.state is State.DEMO:
             self._robot.stop()
-        if self.state is State.REST:
-            self._current += 1
-            more = self._current < len(self._exercises)
-            self.machine.go_to(State.POSITIONING if more else State.SUMMARY)
-        elif self.state in NEXT_STATE:
-            self.machine.go_to(NEXT_STATE[self.state])
+            self.machine.go_to(State.EXERCISE)
+        elif self.state is State.EXERCISE:
+            self._finish_set()
+        elif self.state is State.REST:
+            self._after_rest()
+        elif self.state is State.SUMMARY:
+            self.machine.go_to(State.IDLE)
         else:
             raise InvalidTransition(f"nothing comes next in {self.state.name}")
 
@@ -83,23 +135,50 @@ class Coach:
 
     def _emergency_stop(self):
         self.machine.emergency_stop()
-        self._speaker.say("Stopped.")
+        self._tell("Stopped.", "problem", Urgency.HIGH)
+
+    # States
 
     def _state_changed(self, old: State, new: State):
         log.info("state %s -> %s", old.name, new.name)
         self._bus.publish(StateChanged(old, new))
-        if new is State.DEMO:
+        self._robot.set_eyes(EyeColor.RED if new is State.EMERGENCY_STOP
+                             else EyeColor.NEUTRAL)
+        resumed = old is State.PAUSED
+        if new is State.IDLE:
+            self._show("Press Begin to start.", "info")
+        elif new is State.PROFILE:
+            self._index, self._set, self._total_reps = 0, 1, 0
+            self._tracker = None
+        elif new is State.POSITIONING:
+            self._visible_since = None
+            self._last_request = self._clock()
+            self._tell(WHERE_TO_STAND[self._spec.camera_view], "info")
+        elif new is State.DEMO:
             self._start_demo()
+        elif new is State.EXERCISE:
+            if resumed:
+                self._tracker.interrupt()
+            else:
+                self._tracker = SetTracker(self._spec, self._config)
+                self._latency = LatencyLog()
+            self._tell("Continue." if resumed else "Your turn.", "info")
+        elif new is State.REST:
+            self._rest_ends = self._clock() + self._plan[self._index].rest_seconds
+        elif new is State.SUMMARY:
+            self._tell(f"Well done. You did {self._total_reps} repetitions.", "good")
+        elif new is State.PAUSED:
+            self._tell("Paused. Press Begin to continue.", "info", Urgency.HIGH)
+
+    @property
+    def _spec(self) -> ExerciseSpec:
+        return self._exercises[self._plan[self._index].exercise]
 
     def _start_demo(self):
-        if not self._exercises:
-            self._speaker.say("There is no exercise to show yet.")
-            return
-        spec = self._exercises[self._current]
-        demo = prepare_demonstration(spec, self._robot.limits)
-        self._speaker.say(f"Watch me: {spec.display_name}.")
+        demo = prepare_demonstration(self._spec, self._robot.limits)
+        self._tell(f"Watch me: {self._spec.display_name}.", "info")
         if demo.notice:
-            self._speaker.say(demo.notice)
+            self._tell(demo.notice, "info")
         try:
             future = self._robot.play(demo.keyframes)
         except RobotError as error:
@@ -122,9 +201,106 @@ class Coach:
             log.warning("the demonstration was not accurate: %s", r)
         self.machine.go_to(State.EXERCISE)
 
+    def _finish_set(self):
+        tracker = self._tracker
+        self._total_reps += tracker.reps
+        log.info("set %d of %s: %d reps, %d incomplete, corrections %s", self._set,
+                 self._spec.display_name, tracker.reps, tracker.incomplete_reps,
+                 dict(tracker.corrections))
+        log.info("%s", self._latency.summary())
+        planned = self._plan[self._index]
+        last = self._set >= planned.sets and self._index + 1 >= len(self._plan)
+        self.machine.go_to(State.REST)
+        if last:
+            self._after_rest()  # nothing to rest for
+        else:
+            self._tell(f"Good. Rest for {planned.rest_seconds} seconds.", "good")
+
+    def _after_rest(self):
+        if self._set < self._plan[self._index].sets:
+            self._set += 1
+            self.machine.go_to(State.EXERCISE)
+        elif self._index + 1 < len(self._plan):
+            self._index += 1
+            self._set = 1
+            self._tracker = None
+            self.machine.go_to(State.POSITIONING)
+        else:
+            self.machine.go_to(State.SUMMARY)
+
+    # Watching the user
+
+    def _on_body_seen(self, event: BodySeen):
+        if self.state is State.POSITIONING:
+            self._check_position(event.observation)
+        elif self.state is State.EXERCISE:
+            self._follow(event.observation)
+
+    def _check_position(self, seen: Observation):
+        if any(name not in seen.angles for name in self._spec.needs):
+            self._visible_since = None
+            self._robot.set_eyes(EyeColor.RED)
+            self._ask_to_reposition(seen)
+            return
+        self._robot.set_eyes(EyeColor.GREEN)
+        if self._visible_since is None:
+            self._visible_since = seen.time
+            self._show("I can see you. Stay there.", "good")
+        if seen.time - self._visible_since >= self._config.positioned_s:
+            self.machine.go_to(State.DEMO)
+
+    def _follow(self, seen: Observation):
+        update = self._tracker.update(seen.angles, seen.time)
+        self._latency.add((self._clock() - seen.captured_at) * 1000)
+        if not update.sure:
+            self._robot.set_eyes(EyeColor.RED)
+            self._ask_to_reposition(seen)
+            return
+        self._robot.set_eyes(EyeColor.YELLOW if update.mistakes else EyeColor.GREEN)
+        if update.correction:
+            log.info("correction at %.2f s: %s", seen.time, update.correction)
+            self._tell(update.correction, "warning")
+        elif self._level == "problem":
+            self._show("I can see you again. Start with your arms down.", "info")
+        if update.attempt:
+            log.info("rep at %.2f s: peak %.0f deg, %s", seen.time, update.attempt.peak,
+                     "counted" if update.attempt.counted else "incomplete")
+        if update.attempt and update.attempt.counted:
+            if not update.correction:
+                self._show("Good.", "good")
+            self._speaker.say(str(update.reps), Urgency.LOW)
+            if update.reps >= self._plan[self._index].reps:
+                self._finish_set()
+
+    def _ask_to_reposition(self, seen: Observation):
+        text = reposition_message(self._spec.needs, seen.missing, bool(seen.points))
+        self._show(text, "problem")
+        if self._clock() - self._last_request >= REPEAT_REQUEST_S:
+            self._last_request = self._clock()
+            self._speaker.say(text)
+
+    # Problems
+
     def _on_robot_failed(self, event: RobotFailed):
         log.error("%s", event.message)
+        self._stop_because(event.message)
+
+    def _on_camera_failed(self, event: CameraFailed):
+        log.error("%s", event.message)
+        self._robot.stop()
+        self._stop_because(event.message)
+
+    def _stop_because(self, message: str):
         try:
-            self._emergency_stop()
+            self.machine.emergency_stop()
         except InvalidTransition:
             pass  # no session was running
+        self._tell(message, "problem", Urgency.HIGH)
+
+    def _tell(self, text: str, level: str, urgency: Urgency = Urgency.NORMAL):
+        """Show and say it."""
+        self._show(text, level)
+        self._speaker.say(text, urgency)
+
+    def _show(self, text: str, level: str):
+        self._message, self._level = text, level
