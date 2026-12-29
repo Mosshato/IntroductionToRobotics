@@ -5,7 +5,7 @@ CoppeliaSim demonstrates exercises, watches the user through a webcam, counts
 repetitions and corrects form in real time. Everything is in English.
 
 ## Status
-Stage 1 (NAO in simulation) awaiting confirmation. Work stage by stage: run the tests, say what to
+Stage 2 (project skeleton) awaiting confirmation. Work stage by stage: run the tests, say what to
 check manually, then stop until the user confirms.
 
 ## Commands (PowerShell, from the repository root)
@@ -14,8 +14,14 @@ check manually, then stop until the user confirms.
     .venv\Scripts\python scripts\check_env.py --skip simulator
     .venv\Scripts\python scripts\check_env.py --listen
 
+    .venv\Scripts\python -m pytest                       # no simulator, webcam or internet
+    .venv\Scripts\python -m nao_coach --robot fake       # typed commands, fake robot
+    .venv\Scripts\python -m nao_coach --list-exercises
+
 With CoppeliaSim open:
 
+    .venv\Scripts\python -m nao_coach --check            # startup check only
+    .venv\Scripts\python -m nao_coach
     .venv\Scripts\python scripts\build_scene.py --force   # rebuild the scene
     .venv\Scripts\python scripts\inspect_robot.py         # joints and sensors
     .venv\Scripts\python scripts\move_arms.py             # needs scenes\nao_coach.ttt open
@@ -24,9 +30,19 @@ Change `requirements.in`, then regenerate the pinned `requirements.txt`:
 
     uv pip compile requirements.in --python-version 3.12 --python-platform windows -o requirements.txt
 
-## Architecture (planned, built from Stage 2)
-`src/nao_coach/` with core, robot, sensors, vision, exercises, coaching,
-planner, audio, ui and evaluation; plus `scenes/`, `tests/`, `docs/`, `scripts/`.
+## Architecture
+`src/nao_coach/`; packages are added when they get real content.
+- `main.py` startup and modes; `config.py` reads `config.yaml` and `.env`.
+- `core/`: `interfaces.py` (what each module must do), `types.py`, `events.py`
+  (event bus), `state_machine.py`, `coach.py` (runs the session), `log.py`.
+- `exercises/`: `_spec.py`, `_registry.py`, and one file per exercise.
+- `robot/`: `threaded.py` (one thread owns the connection; queue, stop,
+  heartbeat), `motion.py` (smooth movement and accuracy), `coppelia.py` and
+  `fake.py` (only connect and exchange angles), `simulator.py` (ZMQ calls with
+  timeouts), `demonstration.py` (fits an exercise to NAO's limits), `nao.py`.
+- Still to come: vision, coaching, sensors, planner, audio, ui, evaluation.
+
+Rules:
 - Modules communicate through interfaces and events. vision knows nothing about
   CoppeliaSim; exercises know nothing about the webcam.
 - One thread owns the ZMQ client; others send it commands through a queue.
@@ -68,10 +84,22 @@ planner, audio, ui and evaluation; plus `scenes/`, `tests/`, `docs/`, `scripts/`
 - NAO stands without a fixed torso while moving its arms.
 - With the arms down, turn ElbowYaw to -90 (left) / +90 (right) before bending
   the elbows; at 0 the forearms hit the body.
-- ShoulderRoll stops at 76 degrees, so NAO may not show a 90 degree lateral
-  raise with that joint alone. Decide in Stage 3.
+- ShoulderRoll stops at 76 degrees, so NAO shows a 90 degree lateral raise only
+  up to 76 and says so.
 - CoppeliaSim Edu reopens its Registration window from time to time, which stops
   the remote API until it is closed. This is a risk for the live demo.
+- All angles outside `coppelia.py` are in degrees.
+- `target_angle` belongs to the human, joint limits to the robot. Keyframes
+  describe the ideal movement; `demonstration.py` clamps them and tells the user
+  when NAO cannot reach the target.
+- Lag while moving is only reported (tolerance 20 degrees; about 12 measured).
+  Accuracy (2 degrees) is judged once the joints have stood still for 0.2 s.
+- The "stop" command stops the robot in every state, overtakes other events and
+  leads to EMERGENCY_STOP. Only "reset" leaves that state. "begin" also resumes
+  from PAUSED.
+- CoppeliaSim drops a client after about 10 s of silence, so the robot thread
+  reads the robot every 2 s when idle.
+- After a lost connection the session ends; there is no automatic reconnect.
 - If OpenCV or NumPy causes problems with MediaPipe, pin an older stable
   version; do not add workarounds.
 - Install only `opencv-contrib-python` (a MediaPipe dependency), never
