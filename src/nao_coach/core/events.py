@@ -1,0 +1,78 @@
+"""Events, and the bus that carries them between modules.
+
+Any thread may publish. Handlers run only in the main loop, inside dispatch(),
+so they never need locks. Urgent events (stop) overtake all waiting ones.
+"""
+
+import itertools
+import queue
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum, auto
+
+from nao_coach.core.state_machine import State
+from nao_coach.core.types import MotionResult
+
+
+class Command(Enum):
+    """What the user can ask for, by voice or by button."""
+
+    BEGIN = auto()
+    NEXT = auto()
+    PAUSE = auto()
+    STOP = auto()
+    RESET = auto()
+
+
+@dataclass(frozen=True)
+class CommandGiven:
+    command: Command
+
+    @property
+    def urgent(self) -> bool:
+        return self.command is Command.STOP
+
+
+@dataclass(frozen=True)
+class StateChanged:
+    old: State
+    new: State
+
+
+@dataclass(frozen=True)
+class DemoFinished:
+    result: MotionResult
+
+
+@dataclass(frozen=True)
+class RobotFailed:
+    message: str
+    urgent = True
+
+
+class EventBus:
+    def __init__(self):
+        self._queue = queue.PriorityQueue()
+        self._order = itertools.count()
+        self._handlers = defaultdict(list)
+
+    def subscribe(self, event_type: type, handler: Callable) -> None:
+        self._handlers[event_type].append(handler)
+
+    def publish(self, event) -> None:
+        priority = 0 if getattr(event, "urgent", False) else 1
+        self._queue.put((priority, next(self._order), event))
+
+    def dispatch(self, wait: float = 0) -> int:
+        """Handle all waiting events. Wait up to `wait` seconds for the first."""
+        handled = 0
+        while True:
+            try:
+                _, _, event = self._queue.get(block=wait > 0, timeout=wait or None)
+            except queue.Empty:
+                return handled
+            wait = 0
+            for handler in self._handlers[type(event)]:
+                handler(event)
+            handled += 1
