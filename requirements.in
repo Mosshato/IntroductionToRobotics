@@ -1,0 +1,17 @@
+# Direct dependencies. Regenerate the pinned requirements.txt with:
+#   uv pip compile requirements.in --python-version 3.12 --python-platform windows -o requirements.txt
+coppeliasim-python==4.11.0.post2
+mediapipe
+opencv-contrib-python
+numpy
+pydantic
+pyyaml
+python-dotenv
+google-genai
+PySide6-Essentials
+sounddevice
+vosk
+pyttsx3
+pygame
+matplotlib
+pytest
