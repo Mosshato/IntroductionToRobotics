@@ -67,6 +67,13 @@ def test_after_a_stop_the_first_button_resets(window):
     assert window.click_and_get(window.begin) == [Command.RESET]
 
 
+def test_correct_reps_and_attempts_are_shown_separately(window):
+    window.show_progress(Progress(State.EXERCISE, "Raise", 1, 2, 6, 8, 10))
+    assert window._reps.text() == "6"
+    assert "Correct: 6 / 8 attempts" in window._attempts.text()
+    assert "Target: 10 correct" in window._attempts.text()
+
+
 def test_hidden_angles_are_shown_as_hidden(window):
     window.show_observation(observation())
     assert window._angle_labels["left_elbow"].text() == "172°"

@@ -67,6 +67,7 @@ class CoachWindow(QWidget):
         self._exercise = QLabel()
         self._reps = QLabel()
         self._reps.setStyleSheet("font-size: 84px; font-weight: bold;")
+        self._attempts = QLabel()
         self._set = QLabel()
         self._angles = QGridLayout()
         self._angle_labels: dict[str, QLabel] = {}
@@ -79,7 +80,8 @@ class CoachWindow(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, lambda: self._give(Command.STOP))
 
         side = QVBoxLayout()
-        for widget in (self._state, self._exercise, self._reps, self._set):
+        for widget in (self._state, self._exercise, self._reps, self._attempts,
+                       self._set):
             side.addWidget(widget)
         side.addSpacing(16)
         side.addLayout(self._angles)
@@ -122,7 +124,9 @@ class CoachWindow(QWidget):
             f"font-size: 28px; font-weight: bold; color: {COLORS[p.level]};")
         self._state.setText(p.state.name.replace("_", " ").capitalize())
         self._exercise.setText(p.exercise)
-        self._reps.setText(f"{p.reps} / {p.target_reps}" if p.target_reps else "")
+        self._reps.setText(str(p.reps) if p.target_reps else "")
+        self._attempts.setText(f"Correct: {p.reps} / {p.attempts} attempts\n"
+                               f"Target: {p.target_reps} correct" if p.target_reps else "")
         self._set.setText(f"Set {p.set_number} of {p.sets}" if p.sets else "")
         # After a stop, going on takes a separate, deliberate click.
         self._begin_command = (Command.RESET if p.state is State.EMERGENCY_STOP
