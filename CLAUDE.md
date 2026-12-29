@@ -116,8 +116,15 @@ Rules:
 - Arm raise is measured against the torso line, so it needs both shoulders and hips.
 - When needed body points are hidden for `unsure_frames`, counting and correcting
   stop, the movement in progress is dropped, and NAO asks the user to move.
-- A rep needs both arms (the signal is the lower arm). "Too low" is judged only
-  when the arms come down again, so it cannot be said during the way up.
+- A rep lasts from arms down to arms down: it starts with either arm and ends
+  when both are down; both must reach the top together. "Too low" can only be
+  judged at the end.
+- Only correct reps count towards the target; attempts are shown separately. A
+  confirmed mistake is remembered until the rep ends and makes it invalid, unless
+  its rule has `invalidates_rep=False`. The logic is in `coaching/tracker.py` and
+  knows no specific exercise.
+- "Not counted" is always said, also during the cooldown, but the reason is left
+  out if the user heard it in the same rep or within the cooldown.
 - Latency is measured from the frame's arrival in the program to the decision. It
   does not include the delay inside the camera.
 - The app asks Windows to keep the screen on (SetThreadExecutionState). With the
