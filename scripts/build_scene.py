@@ -1,7 +1,8 @@
-"""Build scenes/nao_coach.ttt from CoppeliaSim's default scene and NAO.ttm.
+"""Build scenes/nao_coach.ttt from CoppeliaSim's default scene, NAO.ttm and the
+official gyroscope and accelerometer models.
 
 Usage: python scripts/build_scene.py [--force]
-The new scene opens in its own tab. The official model file is not changed.
+The new scene opens in its own tab. The official model files are not changed.
 """
 
 import argparse
@@ -17,6 +18,31 @@ RECORDER = """
             local recorder = o.children[1].script
             %s
             return recorder.enabled
+        end
+    end
+"""
+
+# The official sensor models: name -> the variable their script measures into.
+SENSORS = {"GyroSensor": "gyroData", "Accelerometer": "accel"}
+
+# Fixes a sensor inside NAO's torso, with x forward, y left and z up. Its script
+# only shows the values in a small window, so it is made to publish them instead,
+# in customData.reading. Scale and mass are not changed.
+ATTACH_SENSOR = """
+    local sensor, torso
+    for _, o in ipairs(sim.scene:getObjects({types = {'shape', 'joint'}})) do
+        if o.name == '%(name)s' then sensor = o end
+        if o.name == 'HeadYaw' then torso = o.parent end
+    end
+    sensor.worldPosition = torso.worldPosition
+    sensor:setParent(torso)
+    sensor.model.notVisible = true
+    for _, child in ipairs(sensor.children) do
+        if child.type == 'scriptObject' then
+            local code, count = child.script.code:gsub('handleUI%%(%(variable)s%%)',
+                "sim.setFloatArrayProperty(model, 'customData.reading', %(variable)s)")
+            child.script.code = code
+            return count
         end
     end
 """
@@ -41,6 +67,11 @@ def main():
         # overrides our commands. The other NAO script only sets colours.
         if run_lua(RECORDER % "recorder.enabled = false") is not False:
             raise SystemExit("could not disable JointRecorder; nothing was saved")
+        for name, variable in SENSORS.items():
+            sim.scene.loadModel(str(Path(sim.app.paths.models) / "components" / "sensors"
+                                    / f"{name}.ttm"))
+            if run_lua(ATTACH_SENSOR % {"name": name, "variable": variable}) != 1:
+                raise SystemExit(f"could not attach {name}; nothing was saved")
         sim.scene.simulation.realtime = True
         scene.parent.mkdir(exist_ok=True)
         sim.scene.save(str(scene))

@@ -1,4 +1,4 @@
-"""List NAO's joints, limits and sensors, and read each native sensor once.
+"""List NAO's joints, limits and sensors, and read each sensor once.
 
 Usage: python scripts/inspect_robot.py
 """
@@ -49,14 +49,28 @@ def main():
             forces = run_lua("""
                 local result = {}
                 for _, o in ipairs(sim.scene:getObjects({types = {'forceSensor'}})) do
-                    local f = o.dynamics.force
-                    result[#result + 1] = {name = o.name, z = f[3]}
+                    if o.name:find('Fsr') then  -- the accelerometer has one inside
+                        local f = o.dynamics.force
+                        result[#result + 1] = {name = o.name, z = f[3]}
+                    end
                 end
                 return result
             """)
             print(f"{len(forces)} foot force sensors, total {sum(f['z'] for f in forces):.1f} N")
             for f in forces:
                 print(f"  {f['name']}: {f['z']:.2f} N")
+            torso = run_lua("""
+                local result = {}
+                for _, o in ipairs(sim.scene:getObjects({types = {'shape'}})) do
+                    if o.name == 'GyroSensor' or o.name == 'Accelerometer' then
+                        result[o.name] = o.customData.reading
+                    end
+                end
+                return result
+            """)
+            for name, unit in (("GyroSensor", "rad/s"), ("Accelerometer", "m/s2")):
+                values = ", ".join(f"{v:.2f}" for v in torso[name])
+                print(f"{name} (x forward, y left, z up): {values} {unit}")
 
             cameras = [o for o in objects if o["kind"] == "visionSensor"]
             print(f"{len(cameras)} cameras")
