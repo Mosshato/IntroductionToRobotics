@@ -4,7 +4,7 @@ import time
 import pytest
 from conftest import TOLERANCES
 
-from nao_coach.core.types import Keyframe, RobotError
+from nao_coach.core.types import EyeColor, Keyframe, RobotError
 from nao_coach.robot import motion, threaded
 from nao_coach.robot.coppelia import JOINTS, CoppeliaRobot, check_scene
 from nao_coach.robot.fake import FakeRobot
@@ -84,6 +84,20 @@ def test_stop_holds_the_pose_and_cancels_waiting_movements():
         robot.close()
 
 
+def test_eyes_change_while_idle_and_while_moving():
+    robot = FakeRobot(TOLERANCES, real_time=True)
+    robot.connect()
+    try:
+        for movement in (None, robot.play(RAISE)):
+            for color in (EyeColor.GREEN, EyeColor.YELLOW):
+                robot.set_eyes(color)
+                time.sleep(0.2)
+                assert robot.eyes is color
+        assert not movement.done()
+    finally:
+        robot.close()
+
+
 def test_only_the_robot_thread_uses_the_connection(monkeypatch):
     monkeypatch.setattr(threaded, "HEARTBEAT_SECONDS", 0.02)
     users = []
@@ -144,7 +158,7 @@ def test_a_failed_startup_check_is_raised_by_connect():
     robot.close()
 
 
-GOOD_SCENE = {"path": r"C:\project\scenes\nao_coach.ttt", "recorder": "disabled",
+GOOD_SCENE = {"path": r"C:\project\scenes\nao_coach.ttt", "recorder": "disabled", "eyes": 4,
               "realtime": True, "joints": {name: [0, 1] for name in JOINTS}}
 
 
@@ -157,6 +171,7 @@ def test_a_good_scene_passes(tmp_path):
     ({"path": r"C:\lab\other.ttt"}, "wrong scene is open.*other.ttt"),
     ({"recorder": "active"}, "JointRecorder is active.*build_scene"),
     ({"joints": {}}, "NAO is missing"),
+    ({"eyes": 0}, "eyes were not found"),
     ({"realtime": False}, "Real-time mode is off"),
 ])
 def test_scene_problems_have_clear_messages(tmp_path, change, message):

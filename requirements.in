@@ -11,7 +11,7 @@ google-genai
 PySide6-Essentials
 sounddevice
 vosk
-pyttsx3
+pywin32
 pygame
 matplotlib
 pytest

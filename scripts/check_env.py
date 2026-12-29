@@ -21,7 +21,7 @@ COMMANDS = ["begin", "stop", "pause", "next"]
 LIBRARIES = [
     "cv2", "numpy", "mediapipe", "sim", "sim.zmqremoteapi", "pydantic", "yaml",
     "dotenv", "google.genai", "PySide6.QtWidgets", "sounddevice", "vosk",
-    "pyttsx3", "pygame", "matplotlib", "pytest",
+    "win32com.client", "pygame", "matplotlib", "pytest",
 ]
 
 
@@ -128,14 +128,17 @@ def _recognizer(rate):
 
 def check_speech():
     """Synthesise each command with the Windows voice and recognise it with Vosk."""
-    import pyttsx3
+    import win32com.client
 
     with tempfile.TemporaryDirectory() as folder:
-        engine = pyttsx3.init()
+        voice = win32com.client.Dispatch("SAPI.SpVoice")
         files = {word: str(Path(folder) / f"{word}.wav") for word in COMMANDS}
         for word, path in files.items():
-            engine.save_to_file(word, path)
-        engine.runAndWait()
+            output = win32com.client.Dispatch("SAPI.SpFileStream")
+            output.Open(path, 3)  # SSFMCreateForWrite
+            voice.AudioOutputStream = output
+            voice.Speak(word)
+            output.Close()
         heard = {}
         for word, path in files.items():
             with wave.open(path) as audio:

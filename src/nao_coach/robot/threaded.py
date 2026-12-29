@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from nao_coach.core.interfaces import RobotController
 from nao_coach.core.types import (
-    JointAngles, JointLimits, Keyframe, MotionResult, RobotError,
+    EyeColor, JointAngles, JointLimits, Keyframe, MotionResult, RobotError,
 )
 from nao_coach.robot.motion import Tolerances, play_keyframes
 
@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 # read regularly. This also notices a blocked simulator early.
 HEARTBEAT_SECONDS = 2
 LIMIT_MARGIN = 0.01  # rounding, in degrees
+_WAKE_UP = object()  # makes an idle robot thread look at the eyes
 
 
 @dataclass
@@ -38,13 +39,14 @@ class ThreadedRobot(RobotController):
                  on_failure: Callable[[RobotError], None] = lambda error: None):
         self._tolerances = tolerances
         self._on_failure = on_failure
-        self._queue: queue.Queue[_Movement | None] = queue.Queue()
+        self._queue: queue.Queue = queue.Queue()  # _Movement, _WAKE_UP or None
         self._lock = threading.Lock()  # guards _pending and _failure
         self._pending: list[_Movement] = []
         self._failure: RobotError | None = RobotError("The robot is not connected.")
         self._limits: dict[str, JointLimits] = {}
         self._positions: JointAngles = {}
         self._targets: JointAngles = {}
+        self._wanted_eyes = self._shown_eyes = EyeColor.NEUTRAL
         self._thread: threading.Thread | None = None
 
     # Called from the robot's thread only.
@@ -56,6 +58,9 @@ class ThreadedRobot(RobotController):
     @abstractmethod
     def _exchange(self, targets: JointAngles) -> tuple[float, JointAngles]:
         """Send targets and return the robot's time and all joint angles."""
+
+    @abstractmethod
+    def _show_eyes(self, color: EyeColor) -> None: ...
 
     @abstractmethod
     def _close(self, failure: RobotError | None) -> None:
@@ -90,6 +95,11 @@ class ThreadedRobot(RobotController):
             self._pending.append(movement)
             self._queue.put(movement)
         return movement.future
+
+    def set_eyes(self, color):
+        if color is not self._wanted_eyes:
+            self._wanted_eyes = color
+            self._queue.put(_WAKE_UP)
 
     def stop(self):
         with self._lock:
@@ -152,6 +162,9 @@ class ThreadedRobot(RobotController):
                 continue
             if movement is None:
                 return
+            if movement is _WAKE_UP:
+                self._read({})
+                continue
             result = play_keyframes(self._read, movement.keyframes, self._targets,
                                     self._tolerances, movement.cancelled.is_set)
             if not result.completed:  # stopped: hold the pose reached so far
@@ -162,6 +175,10 @@ class ThreadedRobot(RobotController):
             movement.future.set_result(result)
 
     def _read(self, targets):
+        eyes = self._wanted_eyes
+        if eyes is not self._shown_eyes:
+            self._show_eyes(eyes)
+            self._shown_eyes = eyes
         now, self._positions = self._exchange(targets)
         self._targets = {**self._targets, **targets}
         return now, self._positions

@@ -25,8 +25,6 @@ colorama==0.4.6
     # via
     #   pytest
     #   tqdm
-comtypes==1.5.1
-    # via pyttsx3
 contourpy==1.4.0
     # via matplotlib
 coppeliasim-python==4.11.0.post2
@@ -104,8 +102,6 @@ pygments==2.21.1
     # via pytest
 pyparsing==3.3.4
     # via matplotlib
-pypiwin32==223
-    # via pyttsx3
 pyside6-essentials==6.12.1
     # via -r requirements.in
 pytest==9.2.0
@@ -114,12 +110,8 @@ python-dateutil==4.0.0
     # via matplotlib
 python-dotenv==1.2.5
     # via -r requirements.in
-pyttsx3==2.99
-    # via -r requirements.in
 pywin32==312
-    # via
-    #   pypiwin32
-    #   pyttsx3
+    # via -r requirements.in
 pyyaml==6.0.5
     # via -r requirements.in
 pyzmq==27.3.0
