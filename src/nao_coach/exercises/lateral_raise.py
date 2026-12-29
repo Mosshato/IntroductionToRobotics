@@ -18,29 +18,24 @@ TOO_HIGH = 110  # clearly above the shoulders, where the shoulder joint suffers
 UNEVEN = 20  # difference between the arms; about 10 is normal and measuring error
 UNEVEN_FROM = 40  # compare the arms only when at least one is being raised
 ELBOW_MIN = 140  # a soft bend of 150 to 170 is correct
-ELBOW_FROM = 40  # elbows do not matter while the arms hang down
+ELBOW_FROM = 40  # an elbow does not matter while its arm hangs down
 
 
-def lower_arm(body):
-    return min(body["left_arm_raise"], body["right_arm_raise"])
-
-
-def higher_arm(body):
-    return max(body["left_arm_raise"], body["right_arm_raise"])
+def arms(body):
+    return body["left_arm_raise"], body["right_arm_raise"]
 
 
 def too_high(body):
-    return higher_arm(body) > TOO_HIGH
+    return max(arms(body)) > TOO_HIGH
 
 
 def uneven(body):
-    return (higher_arm(body) > UNEVEN_FROM
-            and higher_arm(body) - lower_arm(body) > UNEVEN)
+    return max(arms(body)) > UNEVEN_FROM and max(arms(body)) - min(arms(body)) > UNEVEN
 
 
 def elbows_bent(body):
-    return (higher_arm(body) > ELBOW_FROM
-            and min(body["left_elbow"], body["right_elbow"]) < ELBOW_MIN)
+    return any(body[f"{side}_arm_raise"] > ELBOW_FROM and body[f"{side}_elbow"] < ELBOW_MIN
+               for side in ("left", "right"))
 
 
 # NAO. Shoulder roll raises the arm sideways when the arms hang down (shoulder
@@ -58,16 +53,18 @@ def lateral_raise() -> ExerciseSpec:
         display_name="Lateral raises",
         camera_view="front",
         needs=["left_arm_raise", "right_arm_raise", "left_elbow", "right_elbow"],
-        rep_signal=lower_arm,  # so a repetition needs both arms
+        rep_signals=arms,  # both must reach the top
         rep_thresholds=THRESHOLDS,
         target_angle=TARGET,
+        # A repetition with any of these mistakes does not count. Add
+        # invalidates_rep=False to a rule that should only be corrected.
         form_rules=[
             FormRule("too_high", too_high, "Too high. Stop at shoulder height.", priority=1),
-            FormRule("uneven", uneven, "Raise both arms to the same height.", priority=3),
-            FormRule("elbows_bent", elbows_bent, "Straighten your elbows.", priority=4),
+            FormRule("uneven", uneven, "Raise both arms to the same height.", priority=2),
+            FormRule("elbows_bent", elbows_bent, "Keep your elbows straighter.", priority=4),
         ],
         incomplete_rep=IncompleteRep("Too low. Raise your arms to shoulder height.",
-                                     priority=2),
+                                     priority=3),
         robot_keyframes=[
             Keyframe(nao_arms(10), seconds=1.5),
             Keyframe(nao_arms(TARGET), seconds=1.5),

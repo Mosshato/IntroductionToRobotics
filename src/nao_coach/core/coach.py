@@ -48,7 +48,7 @@ class Coach:
         self._visible_since: float | None = None
         self._last_request = float("-inf")
         self._rest_ends = 0.0
-        self._total_reps = 0
+        self._total_reps = self._total_attempts = 0
         self._message, self._level = "Press Begin to start.", "info"
         self.machine = StateMachine(on_change=self._state_changed)
         for event_type, handler in {
@@ -71,7 +71,8 @@ class Coach:
             return Progress(self.state, message=self._message, level=self._level)
         planned = self._plan[self._index]
         return Progress(self.state, self._spec.display_name, self._set, planned.sets,
-                        self._tracker.reps if self._tracker else 0, planned.reps,
+                        self._tracker.reps if self._tracker else 0,
+                        self._tracker.attempts if self._tracker else 0, planned.reps,
                         self._message, self._level)
 
     def tick(self) -> None:
@@ -148,7 +149,8 @@ class Coach:
         if new is State.IDLE:
             self._show("Press Begin to start.", "info")
         elif new is State.PROFILE:
-            self._index, self._set, self._total_reps = 0, 1, 0
+            self._index, self._set = 0, 1
+            self._total_reps = self._total_attempts = 0
             self._tracker = None
         elif new is State.POSITIONING:
             self._visible_since = None
@@ -166,7 +168,8 @@ class Coach:
         elif new is State.REST:
             self._rest_ends = self._clock() + self._plan[self._index].rest_seconds
         elif new is State.SUMMARY:
-            self._tell(f"Well done. You did {self._total_reps} repetitions.", "good")
+            self._tell(f"Well done. {self._total_reps} of {self._total_attempts} repetitions "
+                       "were correct.", "good")
         elif new is State.PAUSED:
             self._tell("Paused. Press Begin to continue.", "info", Urgency.HIGH)
 
@@ -204,9 +207,10 @@ class Coach:
     def _finish_set(self):
         tracker = self._tracker
         self._total_reps += tracker.reps
-        log.info("set %d of %s: %d reps, %d incomplete, corrections %s", self._set,
-                 self._spec.display_name, tracker.reps, tracker.incomplete_reps,
-                 dict(tracker.corrections))
+        self._total_attempts += tracker.attempts
+        log.info("set %d of %s: %d correct of %d attempts, not counted for %s, said %s", self._set,
+                 self._spec.display_name, tracker.reps, tracker.attempts,
+                 dict(tracker.invalid_reps), dict(tracker.corrections))
         log.info("%s", self._latency.summary())
         planned = self._plan[self._index]
         last = self._set >= planned.sets and self._index + 1 >= len(self._plan)
@@ -257,16 +261,19 @@ class Coach:
             self._ask_to_reposition(seen)
             return
         self._robot.set_eyes(EyeColor.YELLOW if update.mistakes else EyeColor.GREEN)
-        if update.correction:
-            log.info("correction at %.2f s: %s", seen.time, update.correction)
-            self._tell(update.correction, "warning")
+        if update.text:
+            log.info("feedback at %.2f s: %s (said: %s)", seen.time, update.text,
+                     update.speech)
+            self._show(update.text, "warning")
+            self._speaker.say(update.speech)
         elif self._level == "problem":
             self._show("I can see you again. Start with your arms down.", "info")
         if update.attempt:
             log.info("rep at %.2f s: peak %.0f deg, %s", seen.time, update.attempt.peak,
-                     "counted" if update.attempt.counted else "incomplete")
+                     "counted" if update.attempt.counted
+                     else f"not counted: {', '.join(update.attempt.mistakes)}")
         if update.attempt and update.attempt.counted:
-            if not update.correction:
+            if not update.text:
                 self._show("Good.", "good")
             self._speaker.say(str(update.reps), Urgency.LOW)
             if update.reps >= self._plan[self._index].reps:

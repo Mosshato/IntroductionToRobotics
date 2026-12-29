@@ -9,12 +9,12 @@ from nao_coach.core.types import BodyAngles, JointAngles, Keyframe
 
 @dataclass(frozen=True)
 class RepThresholds:
-    """How the rep signal is turned into repetitions.
+    """How the rep signals are turned into repetitions.
 
-    A repetition starts below `bottom`, must reach `top`, and is counted when
-    the signal is back at `bottom`. The gap between the two (hysteresis) keeps
-    noise from counting. A movement that passes `attempt` but turns back before
-    `top` is an incomplete repetition: it is not counted, but corrected.
+    A repetition starts when any signal rises above `bottom` and ends when all
+    are back. In between, all must be above `top` together. The gap between the
+    two (hysteresis) keeps noise from counting. If only `attempt` was passed, it
+    is an incomplete repetition; below that, it was no attempt at all.
     """
 
     bottom: float
@@ -28,17 +28,23 @@ class RepThresholds:
 
 @dataclass(frozen=True)
 class FormRule:
-    """A mistake: when `is_wrong` holds for several frames, say `message`."""
+    """A mistake: when `is_wrong` holds for several frames, say `message`.
+
+    `is_wrong` should be false in the parts of the movement where the rule makes
+    no sense. A repetition with the mistake does not count, unless
+    `invalidates_rep` is False. Then NAO only corrects it.
+    """
 
     name: str
     is_wrong: Callable[[BodyAngles], bool]
-    message: str
+    message: str  # also said as "Not counted: <message>"
     priority: int  # 1 is the most important
+    invalidates_rep: bool = True
 
 
 @dataclass(frozen=True)
 class IncompleteRep:
-    """What to say after a repetition that turned back too early."""
+    """What to say after a repetition that turned back too early. It never counts."""
 
     message: str
     priority: int
@@ -51,16 +57,17 @@ class ExerciseSpec:
 
     # The human: what the user should do.
     needs: Sequence[str]  # body angles that must be visible to judge anything
-    rep_signal: Callable[[BodyAngles], float]  # must grow with the effort
+    # One value per arm or leg that must do the work; must grow with the effort.
+    rep_signals: Callable[[BodyAngles], Sequence[float]]
     rep_thresholds: RepThresholds
-    target_angle: float  # how far the signal should go
+    target_angle: float  # how far the signals should go
     form_rules: Sequence[FormRule]
     incomplete_rep: IncompleteRep
 
     # The robot: how NAO shows it. Write the ideal movement; joint limits are
     # applied later, and the user is told if NAO cannot reach target_angle.
     robot_keyframes: Sequence[Keyframe]
-    robot_signal: Callable[[JointAngles], float]  # rep_signal, for a NAO pose
+    robot_signal: Callable[[JointAngles], float]  # same scale, for a NAO pose
 
     def __post_init__(self):
         if self.camera_view not in ("front", "side"):

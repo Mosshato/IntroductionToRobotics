@@ -72,7 +72,8 @@ class Progress:
     exercise: str = ""
     set_number: int = 0
     sets: int = 0
-    reps: int = 0
+    reps: int = 0  # correct ones
+    attempts: int = 0
     target_reps: int = 0
     message: str = ""
     level: str = "info"  # info, good, warning or problem

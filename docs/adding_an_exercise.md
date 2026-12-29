@@ -34,7 +34,7 @@ def example_raise() -> ExerciseSpec:
         camera_view="front",
         # The human
         needs=["left_arm_raise", "right_arm_raise"],
-        rep_signal=lambda body: min(body["left_arm_raise"], body["right_arm_raise"]),
+        rep_signals=lambda body: (body["left_arm_raise"], body["right_arm_raise"]),
         rep_thresholds=RepThresholds(bottom=30, attempt=45, top=75),
         target_angle=90,
         form_rules=[
@@ -44,6 +44,7 @@ def example_raise() -> ExerciseSpec:
                                           - body["right_arm_raise"]) > 15,
                 message="Raise both arms to the same height.",
                 priority=1,
+                invalidates_rep=True,  # the default, so it can be left out
             ),
         ],
         incomplete_rep=IncompleteRep("Raise your arms higher.", priority=2),
@@ -71,13 +72,26 @@ Check that it was found:
 | `display_name` | name shown to the user |
 | `camera_view` | `"front"` or `"side"`: where the user stands |
 | `needs` | body angles that must be visible; otherwise NAO asks the user to move |
-| `rep_signal` | body angles -> one number that grows with the effort |
-| `rep_thresholds` | from `bottom` to `top` and back is one repetition; turning back between `attempt` and `top` is an incomplete one |
-| `target_angle` | how far the user should go, on the scale of `rep_signal` |
+| `rep_signals` | body angles -> one number per arm or leg that must do the work, growing with the effort |
+| `rep_thresholds` | a repetition starts when any signal rises above `bottom` and ends when all are back; all must pass `top` together. If only `attempt` was passed, it is incomplete |
+| `target_angle` | how far the user should go, on the scale of `rep_signals` |
 | `form_rules` | mistakes; priority 1 is the most important |
 | `incomplete_rep` | what to say after an incomplete repetition |
 | `robot_keyframes` | NAO's poses and the seconds to reach each one |
-| `robot_signal` | NAO's joint angles -> the same scale as `rep_signal` |
+| `robot_signal` | NAO's joint angles -> the same scale as `rep_signals` |
+
+## Which repetitions count
+
+A repetition counts only if it was complete and no rule with
+`invalidates_rep=True` (the default) was broken in it. A mistake must last
+`mistake_frames` frames in a row (in `config.yaml`), so one noisy frame does not
+matter. It is then remembered until the repetition ends, even if the user fixes
+it. NAO then says "Not counted: " followed by the rule's `message`, or only "Not
+counted." if the user just heard that message.
+
+- Set `invalidates_rep=False` for a mistake that NAO should only correct.
+- Make `is_wrong` false where the rule makes no sense. For example, lateral
+  raises check an elbow only while its arm is raised above 40 degrees.
 
 ## Body angles
 

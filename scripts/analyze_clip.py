@@ -32,17 +32,19 @@ def analyze(clip: Path, exercise: str) -> SetTracker:
             frame += 1
             unsure += not update.sure
             if update.attempt:
-                kind = "counted" if update.attempt.counted else "incomplete"
+                kind = ("counted" if update.attempt.counted
+                        else f"not counted ({', '.join(update.attempt.mistakes)})")
                 print(f"{time:6.2f} s  rep {kind}, peak {update.attempt.peak:.0f} deg")
-            if update.correction:
-                print(f"{time:6.2f} s  correction: {update.correction}")
+            if update.text:
+                print(f"{time:6.2f} s  shows: {update.text}  says: {update.speech}")
     finally:
         estimator.close()
         video.release()
     if not frame:
         raise SystemExit(f"cannot read {clip}; is it a complete video?")
-    print(f"{frame} frames ({unsure} not visible well enough): {tracker.reps} reps, "
-          f"{tracker.incomplete_reps} incomplete, corrections {dict(tracker.corrections)}")
+    print(f"{frame} frames ({unsure} not visible well enough): "
+          f"{tracker.reps} correct of {tracker.attempts} attempts, "
+          f"not counted for {dict(tracker.invalid_reps)}, said {dict(tracker.corrections)}")
     return tracker
 
 

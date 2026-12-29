@@ -2,6 +2,7 @@
 
 import math
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -28,8 +29,8 @@ def rep(left=90.0, right=None, elbow=165.0, seconds=3.0):
 
 
 class Set:
-    def __init__(self):
-        self.tracker = SetTracker(SPEC, CONFIG)
+    def __init__(self, spec=SPEC):
+        self.tracker = SetTracker(spec, CONFIG)
         self.frame = 0
         self.updates = []
 
@@ -42,7 +43,12 @@ class Set:
 
     @property
     def said(self):
-        return [u.correction for u in self.updates if u.correction]
+        return [u.speech for u in self.updates if u.speech]
+
+    @property
+    def result(self):
+        """(correct repetitions, attempts)"""
+        return self.tracker.reps, self.tracker.attempts
 
 
 def test_correct_repetitions_are_counted_without_corrections():
@@ -70,37 +76,118 @@ def test_a_set_that_starts_with_raised_arms_waits_for_the_start_position():
     assert Set().play([body(90)] * 30, [body()] * 5).tracker.reps == 0
 
 
-def test_too_low():
-    result = Set().play(rep(60))
-    assert (result.tracker.reps, result.tracker.incomplete_reps) == (0, 1)
-    assert result.said == ["Too low. Raise your arms to shoulder height."]
+TOO_LOW = "Too low. Raise your arms to shoulder height."
+TOO_HIGH = "Too high. Stop at shoulder height."
+UNEVEN = "Raise both arms to the same height."
+ELBOWS = "Keep your elbows straighter."
+
+
+# Each mistake alone. Only "too low" cannot be known before the end of the
+# repetition; the others have just been heard, so the reason is not repeated.
+
+@pytest.mark.parametrize("movement, mistake, said", [
+    (dict(left=60), "incomplete",
+     ["Not counted: too low. Raise your arms to shoulder height."]),
+    (dict(left=130), "too_high", [TOO_HIGH, "Not counted."]),
+    (dict(elbow=110), "elbows_bent", [ELBOWS, "Not counted."]),
+    (dict(left=105, right=80), "uneven", [UNEVEN, "Not counted."]),
+    (dict(left=80, right=105), "uneven", [UNEVEN, "Not counted."]),
+])
+def test_a_repetition_with_one_mistake_does_not_count(movement, mistake, said):
+    session = Set().play(rep(**movement))
+    assert session.result == (0, 1)
+    assert dict(session.tracker.invalid_reps) == {mistake: 1}
+    assert session.said == said
+
+
+def change(frames, wrong, **angles):
+    """Frames in which some angles are different at the positions in `wrong`."""
+    return [a | angles if i in wrong else a for i, a in enumerate(frames)]
+
+
+BENT = dict(left_elbow=110, right_elbow=110)
+
+
+def test_a_mistake_corrected_during_the_repetition_still_counts_as_a_mistake():
+    session = Set().play(change(rep(), range(30, 40), **BENT))
+    assert session.updates[60].mistakes == ()  # form is good again on the way down
+    assert session.result == (0, 1)
+
+
+def test_a_glitch_does_not_invalidate_a_repetition():
+    for glitch in (BENT, dict(left_arm_raise=170), dict(right_arm_raise=20)):
+        session = Set().play(change(rep(), [45], **glitch))
+        assert session.result == (1, 1)
+        assert session.said == []
+
+
+def test_separate_glitches_do_not_add_up():
+    session = Set().play(change(rep(), range(30, 60, 2), **BENT))
+    assert session.result == (1, 1)
+
+
+def test_the_next_repetition_starts_clean():
+    session = Set().play(rep(130), rep(), rep(elbow=110), rep())
+    assert session.result == (2, 4)
+    assert [u.attempt.counted for u in session.updates if u.attempt] == [
+        False, True, False, True]
+
+
+def test_two_mistakes_in_one_repetition():
+    session = Set().play(rep(130, elbow=110))
+    assert session.result == (0, 1)
+    end = next(u for u in session.updates if u.attempt)
+    assert end.attempt.mistakes == ("too_high", "elbows_bent")
+    assert end.text == "Not counted: too high. Stop at shoulder height."
+
+
+def test_the_reason_is_said_if_only_another_mistake_was_heard():
+    # Bent elbows are corrected first. During the cooldown the arms go too high,
+    # which is more important and has not been mentioned yet.
+    session = Set().play(rep(130, elbow=110, seconds=4))
+    assert session.said[0] == ELBOWS
+    assert session.said[-1] == "Not counted: too high. Stop at shoulder height."
+
+
+def test_repeated_bad_repetitions_do_not_repeat_the_reason_every_time():
+    session = Set().play(*[rep(60) for _ in range(3)])
+    reason = "Not counted: too low. Raise your arms to shoulder height."
+    assert session.said == [reason, "Not counted.", reason]
 
 
 def test_small_movements_are_not_attempts():
-    result = Set().play(rep(38), rep(38))
-    assert (result.tracker.reps, result.tracker.incomplete_reps) == (0, 0)
-    assert result.said == []
+    session = Set().play(rep(38), rep(38))
+    assert session.result == (0, 0)
+    assert session.said == []
 
 
-def test_too_high():
-    result = Set().play(rep(130))
-    assert result.said == ["Too high. Stop at shoulder height."]
+def test_one_arm_is_an_attempt_that_does_not_count():
+    session = Set().play(rep(90, 15))
+    assert session.result == (0, 1)
+    assert session.said == [UNEVEN, "Not counted."]
 
 
-@pytest.mark.parametrize("left, right", [(100, 60), (60, 100)])
-def test_uneven_arms(left, right):
-    assert Set().play(rep(left, right)).said[0] == "Raise both arms to the same height."
+def test_a_repetition_ends_when_both_arms_are_down():
+    one_still_up = [body(20, 60)] * 5
+    session = Set().play([body()], [body(90)] * 10, one_still_up)
+    assert session.result == (0, 0)
+    assert session.play([body()]).result == (1, 1)
 
 
-def test_one_arm_does_not_count():
-    result = Set().play(rep(90, 15))
-    assert result.tracker.reps == 0
-    assert result.said == ["Raise both arms to the same height."]
+@pytest.mark.parametrize("elbow", [90, 135])
+def test_bent_elbows_do_not_matter_while_the_arms_are_down(elbow):
+    frames = [a | dict(left_elbow=elbow, right_elbow=elbow)
+              if a["left_arm_raise"] < 38 else a for a in rep()]
+    session = Set().play([body(elbow=elbow)] * 60, frames, [body(elbow=elbow)] * 60)
+    assert session.result == (1, 1)
+    assert session.said == []
 
 
-def test_bent_elbows_matter_only_while_the_arms_are_raised():
-    assert Set().play(rep(elbow=110)).said == ["Straighten your elbows."]
-    assert Set().play([body(elbow=90)] * 60).said == []
+def test_a_rule_can_correct_without_invalidating():
+    rules = [replace(rule, invalidates_rep=False) for rule in SPEC.form_rules]
+    session = Set(replace(SPEC, form_rules=rules)).play(rep(elbow=110))
+    assert session.result == (1, 1)
+    assert session.said == [ELBOWS]
 
 
 def test_a_short_mistake_is_ignored():
@@ -117,7 +204,7 @@ def test_the_most_important_mistake_is_said_first():
 
 def test_corrections_wait_for_the_cooldown():
     result = Set().play([body(130)] * (10 * FPS))
-    times = [i / FPS for i, u in enumerate(result.updates) if u.correction]
+    times = [i / FPS for i, u in enumerate(result.updates) if u.speech]
     assert len(times) == 3
     assert all(b - a >= CONFIG.cooldown_s for a, b in zip(times, times[1:]))
 

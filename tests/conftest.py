@@ -38,7 +38,7 @@ def make_spec(shoulder=90.0, target=90.0, **changes):
         display_name="Test raise",
         camera_view="front",
         needs=["raise"],
-        rep_signal=lambda body: body["raise"],
+        rep_signals=lambda body: [body["raise"]],
         rep_thresholds=RepThresholds(bottom=20, attempt=40, top=70),
         target_angle=target,
         form_rules=[],

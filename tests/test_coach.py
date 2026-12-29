@@ -96,7 +96,7 @@ def test_a_whole_session(robot):
     assert session.state is State.EXERCISE
     session.see(*MOVEMENT * 2)
     assert session.state is State.SUMMARY  # no rest after the last set
-    assert "Well done. You did 4 repetitions." in session.said
+    assert "Well done. 4 of 4 repetitions were correct." in session.said
     session.give(Command.BEGIN)
     assert session.state is State.POSITIONING
 
@@ -134,8 +134,19 @@ def test_repetitions_are_shown_and_spoken(session):
 def test_a_low_repetition_is_corrected(session):
     session.start_exercise()
     session.see(10, 50, 10)
-    assert session.said[-1] == "Higher."
-    assert session.coach.progress().reps == 0
+    assert session.said[-1] == "Not counted: higher."
+    progress = session.coach.progress()
+    assert (progress.reps, progress.attempts) == (0, 1)
+    assert progress.message == "Not counted: higher."
+
+
+def test_only_correct_repetitions_count_towards_the_target(session):
+    session.start_exercise()  # the target is 2
+    session.see(10, 50, 10, *MOVEMENT, 50, 10)
+    assert session.state is State.EXERCISE
+    session.see(*MOVEMENT)
+    assert session.state is State.SUMMARY
+    assert "Well done. 2 of 4 repetitions were correct." in session.said
 
 
 def test_the_eyes_show_what_nao_thinks(robot):
