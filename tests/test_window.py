@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -6,7 +7,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from nao_coach.core.events import Command, CommandGiven, EventBus, Progress
+from nao_coach.core.events import Command, CommandGiven, EventBus, ExerciseChosen, Progress
 from nao_coach.core.state_machine import State
 from nao_coach.core.types import Observation
 from nao_coach.ui.window import CoachWindow, draw
@@ -74,7 +75,28 @@ def test_correct_reps_and_attempts_are_shown_separately(window):
     assert "Target: 10 correct" in window._attempts.text()
 
 
+def test_choosing_an_exercise():
+    QApplication.instance() or QApplication([])
+    bus, chosen = EventBus(), []
+    bus.subscribe(ExerciseChosen, lambda event: chosen.append(event.name))
+    window = CoachWindow(bus, True, {"a": "First", "b": "Second"}, "b")
+    assert window.choice.currentText() == "Second"
+    window.choice.setCurrentIndex(0)
+    bus.dispatch()
+    assert chosen == ["a"]
+    for state in State:
+        window.show_progress(Progress(state))
+        assert window.choice.isEnabled() == (state in (State.IDLE, State.SUMMARY))
+
+
+def test_the_hidden_side_is_not_drawn():
+    seen = replace(observation(), near_side="left")
+    image = draw(seen, False, "info", near_only=True)
+    assert image[50, 150].any() and not image[25, 50].any()
+
+
 def test_hidden_angles_are_shown_as_hidden(window):
+    window.show_progress(Progress(State.IDLE, angles=("left_elbow", "left_arm_raise")))
     window.show_observation(observation())
     assert window._angle_labels["left_elbow"].text() == "172°"
     assert window._angle_labels["left_arm_raise"].text() == "hidden"

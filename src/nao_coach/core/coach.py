@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 
 WHERE_TO_STAND = {
     "front": "Face the camera and step back, until I can see your arms and hips.",
-    "side": "Stand sideways to the camera and step back, until I can see you.",
+    "side": "Turn to your right, so that your left side faces the camera. "
+            "Step back until I can see you.",
 }
 REPEAT_REQUEST_S = 6  # how often to repeat "please step back"
 
@@ -67,13 +68,25 @@ class Coach:
         return self._tracker
 
     def progress(self) -> Progress:
+        angles = tuple(self._spec.needs) if self._plan else ()
         if self.state is State.IDLE or not self._plan:
-            return Progress(self.state, message=self._message, level=self._level)
+            return Progress(self.state, message=self._message, level=self._level,
+                            angles=angles)
         planned = self._plan[self._index]
         return Progress(self.state, self._spec.display_name, self._set, planned.sets,
                         self._tracker.reps if self._tracker else 0,
                         self._tracker.attempts if self._tracker else 0, planned.reps,
-                        self._message, self._level)
+                        self._message, self._level, angles)
+
+    def set_plan(self, plan: Sequence[PlannedExercise]) -> None:
+        """Replace the workout. Ignored while one is running."""
+        if self.state is State.SUMMARY:
+            self.machine.go_to(State.IDLE)
+        if self.state is not State.IDLE:
+            log.info("the plan cannot change in %s", self.state.name)
+            return
+        self._plan = list(plan)
+        self._index, self._set, self._tracker = 0, 1, None
 
     def tick(self) -> None:
         """Called regularly by the main loop."""
@@ -267,7 +280,8 @@ class Coach:
             self._show(update.text, "warning")
             self._speaker.say(update.speech)
         elif self._level == "problem":
-            self._show("I can see you again. Start with your arms down.", "info")
+            self._show(f"I can see you again. Start with {self._spec.start_position}.",
+                       "info")
         if update.attempt:
             log.info("rep at %.2f s: peak %.0f deg, %s", seen.time, update.attempt.peak,
                      "counted" if update.attempt.counted
@@ -280,7 +294,8 @@ class Coach:
                 self._finish_set()
 
     def _ask_to_reposition(self, seen: Observation):
-        text = reposition_message(self._spec.needs, seen.missing, bool(seen.points))
+        text = reposition_message(self._spec.needs, seen.missing, bool(seen.points),
+                                  seen.turn)
         self._show(text, "problem")
         if self._clock() - self._last_request >= REPEAT_REQUEST_S:
             self._last_request = self._clock()

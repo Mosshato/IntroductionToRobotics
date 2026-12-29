@@ -50,6 +50,7 @@ class CoachingConfig(_Section):
 
 
 class SessionConfig(_Section):
+    exercise: str = "lateral_raise"
     sets: PositiveInt = 2
     reps: PositiveInt = 8
     rest_s: PositiveInt = 20

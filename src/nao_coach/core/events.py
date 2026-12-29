@@ -51,6 +51,13 @@ class RobotFailed:
     urgent = True
 
 
+@dataclass(frozen=True)
+class ExerciseChosen:
+    """The user picked an exercise in the window."""
+
+    name: str
+
+
 @dataclass(frozen=True, eq=False)
 class BodySeen:
     """A new frame was analysed."""
@@ -77,6 +84,7 @@ class Progress:
     target_reps: int = 0
     message: str = ""
     level: str = "info"  # info, good, warning or problem
+    angles: tuple[str, ...] = ()  # the body angles that matter now
 
 
 class EventBus:

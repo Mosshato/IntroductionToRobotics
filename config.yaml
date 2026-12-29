@@ -24,6 +24,7 @@ coaching:                     # thresholds of each exercise are in its own file
   cooldown_s: 4               # shortest time between two corrections
   positioned_s: 1             # how long the user must be fully visible to begin
 session:                      # until Stage 7 plans the workout
+  exercise: lateral_raise     # selected when the program opens
   sets: 2
   reps: 8
   rest_s: 20

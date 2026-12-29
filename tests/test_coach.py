@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 
 import pytest
 from conftest import TOLERANCES, make_spec, observe
@@ -169,6 +170,40 @@ def test_the_eyes_show_what_nao_thinks(robot):
     assert eyes_after(*[None] * 5) is EyeColor.RED
     session.give(Command.STOP)
     assert robot._wanted_eyes is EyeColor.RED
+
+
+def test_the_exercise_can_change_only_between_workouts(robot):
+    session = Session(robot, {"a": make_spec(), "b": make_spec(display_name="Second",
+                                                               needs=["raise", "bend"])})
+    plan_b = [PlannedExercise("b", 1, 2, 0, "")]
+    session.start_exercise()
+    session.coach.set_plan(plan_b)
+    assert session.coach.progress().exercise == "Test raise"
+    session.give(Command.STOP, Command.RESET)
+    session.coach.set_plan(plan_b)
+    assert session.coach.progress().angles == ("raise", "bend")
+    session.give(Command.BEGIN)
+    assert session.coach.progress().exercise == "Second"
+
+
+def test_a_new_exercise_can_be_chosen_after_the_summary(session):
+    session.start_exercise()
+    session.see(*MOVEMENT * 2)
+    assert session.state is State.SUMMARY
+    session.coach.set_plan([PlannedExercise("raise", 1, 2, 0, "")])
+    assert session.state is State.IDLE
+
+
+def test_side_view_waits_until_the_user_has_turned(robot):
+    session = Session(robot, {"curl": make_spec(camera_view="side")})
+    session.give(Command.BEGIN)
+    assert "left side faces the camera" in session.said[-1]
+    front = replace(observe({}, missing={"raise": ("side view",)}), turn=35)
+    session.bus.publish(BodySeen(front))
+    session.bus.dispatch()
+    assert session.state is State.POSITIONING
+    assert session.coach.progress().message == (
+        "Turn further to your right, until your left side faces the camera.")
 
 
 def test_each_exercise_gets_its_turn(robot):

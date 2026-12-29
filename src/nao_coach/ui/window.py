@@ -1,13 +1,17 @@
 """The window: video with skeleton, repetitions, angles, state and buttons."""
 
+from collections.abc import Mapping
+
 import cv2
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from nao_coach.core.events import Command, CommandGiven, EventBus, Progress
+from nao_coach.core.events import (
+    Command, CommandGiven, EventBus, ExerciseChosen, Progress,
+)
 from nao_coach.core.state_machine import ACTIVE, State
 from nao_coach.core.types import Observation
 
@@ -23,6 +27,8 @@ BGR = {name: tuple(int(color[i:i + 2], 16) for i in (5, 3, 1))
 STYLE = """
     QWidget { background: #16191d; color: #e8ebee; font-size: 16px; }
     QPushButton { background: #2b3138; border: 0; border-radius: 6px; padding: 14px; }
+    QComboBox { background: #2b3138; border: 0; border-radius: 6px; padding: 10px; }
+    QComboBox:disabled { color: #6b737c; background: #1f2328; }
     QPushButton:hover { background: #3a424b; }
     QPushButton:disabled { color: #6b737c; background: #1f2328; }
     QPushButton#stop { background: #b3261e; font-weight: bold; }
@@ -30,13 +36,16 @@ STYLE = """
 """
 
 
-def draw(observation: Observation, mirror: bool, level: str):
+def draw(observation: Observation, mirror: bool, level: str, near_only: bool = False):
     """The frame with its skeleton, as shown to the user. Measuring has already
-    happened on the original frame, so mirroring cannot swap left and right."""
+    happened on the original frame, so mirroring cannot swap left and right.
+    `near_only` leaves out the side that is hidden behind the body."""
     image = cv2.flip(observation.image, 1) if mirror else observation.image.copy()
     height, width = image.shape[:2]
     points = {name: (round((1 - x if mirror else x) * width), round(y * height))
-              for name, (x, y) in observation.points.items()}
+              for name, (x, y) in observation.points.items()
+              if not near_only or observation.near_side is None
+              or name.startswith(observation.near_side)}
     for start, end in BONES:
         if start in points and end in points:
             cv2.line(image, points[start], points[end], BGR[level], 4, cv2.LINE_AA)
@@ -46,11 +55,13 @@ def draw(observation: Observation, mirror: bool, level: str):
 
 
 class CoachWindow(QWidget):
-    def __init__(self, bus: EventBus, mirror: bool):
+    def __init__(self, bus: EventBus, mirror: bool,
+                 exercises: Mapping[str, str] | None = None, chosen: str | None = None):
         super().__init__()
         self._bus = bus
         self._mirror = mirror
         self._level = "info"
+        self._shown_angles: tuple[str, ...] = ()
         self.setWindowTitle("NAO Exercise Coach")
         self.setStyleSheet(STYLE)
         self.resize(1100, 680)
@@ -64,6 +75,13 @@ class CoachWindow(QWidget):
         self._message.setWordWrap(True)
         self._message.setMinimumHeight(84)
         self._state = QLabel()
+        self.choice = QComboBox()
+        for name, display_name in (exercises or {}).items():
+            self.choice.addItem(display_name, name)
+        self.choice.setCurrentIndex(self.choice.findData(chosen))
+        self.choice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.choice.currentIndexChanged.connect(
+            lambda _: self._bus.publish(ExerciseChosen(self.choice.currentData())))
         self._exercise = QLabel()
         self._reps = QLabel()
         self._reps.setStyleSheet("font-size: 84px; font-weight: bold;")
@@ -80,7 +98,7 @@ class CoachWindow(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, lambda: self._give(Command.STOP))
 
         side = QVBoxLayout()
-        for widget in (self._state, self._exercise, self._reps, self._attempts,
+        for widget in (self.choice, self._state, self._exercise, self._reps, self._attempts,
                        self._set):
             side.addWidget(widget)
         side.addSpacing(16)
@@ -102,23 +120,32 @@ class CoachWindow(QWidget):
         self._timer.start(milliseconds)
 
     def show_observation(self, observation: Observation) -> None:
-        image = draw(observation, self._mirror, self._level)
+        near_only = any(name.startswith("near_") for name in self._shown_angles)
+        image = draw(observation, self._mirror, self._level, near_only)
         height, width = image.shape[:2]
         picture = QImage(image.data, width, height, 3 * width, QImage.Format.Format_BGR888)
         self._video.setPixmap(QPixmap.fromImage(picture).scaled(
             self._video.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
-        for name in sorted({*observation.angles, *observation.missing}):
-            if name not in self._angle_labels:
-                row = self._angles.rowCount()
-                self._angles.addWidget(QLabel(name.replace("_", " ").capitalize()), row, 0)
-                self._angle_labels[name] = QLabel()
-                self._angles.addWidget(self._angle_labels[name], row, 1)
+        for name, label in self._angle_labels.items():
             angle = observation.angles.get(name)
-            self._angle_labels[name].setText("hidden" if angle is None else f"{angle:.0f}°")
+            label.setText("hidden" if angle is None else f"{angle:.0f}°")
+
+    def _show_angles(self, names: tuple[str, ...]) -> None:
+        self._shown_angles = names
+        self._angle_labels = {}
+        while item := self._angles.takeAt(0):
+            item.widget().deleteLater()
+        for row, name in enumerate(sorted(names)):
+            self._angles.addWidget(QLabel(name.replace("_", " ").capitalize()), row, 0)
+            self._angle_labels[name] = QLabel()
+            self._angles.addWidget(self._angle_labels[name], row, 1)
 
     def show_progress(self, p: Progress) -> None:
         self._level = p.level
+        if p.angles != self._shown_angles:
+            self._show_angles(p.angles)
+        self.choice.setEnabled(p.state in (State.IDLE, State.SUMMARY))
         self._message.setText(p.message)
         self._message.setStyleSheet(
             f"font-size: 28px; font-weight: bold; color: {COLORS[p.level]};")

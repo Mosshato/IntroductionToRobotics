@@ -16,7 +16,7 @@ from pathlib import Path
 from nao_coach.config import ROOT, Config, load_config
 from nao_coach.core.coach import Coach
 from nao_coach.core.events import (
-    BodySeen, CameraFailed, EventBus, RobotFailed, StateChanged,
+    BodySeen, CameraFailed, EventBus, ExerciseChosen, RobotFailed, StateChanged,
 )
 from nao_coach.core.interfaces import PoseSource, RobotController, Speaker, Urgency
 from nao_coach.core.log import setup_logging
@@ -82,6 +82,13 @@ def keep_screen_on() -> None:
         log.warning("cannot keep the screen on; it may turn off during a workout")
 
 
+def default_plan(config: Config, exercise: str) -> list[PlannedExercise]:
+    """One exercise, until Stage 7 plans whole workouts."""
+    session = config.session
+    return [PlannedExercise(exercise, session.sets, session.reps, session.rest_s,
+                            "chosen by the user")]
+
+
 def run(config: Config, exercises, video: Path | None) -> int:
     from PySide6.QtWidgets import QApplication
 
@@ -96,12 +103,14 @@ def run(config: Config, exercises, video: Path | None) -> int:
         robot.connect()
         log.info("robot ready (%s, %d joints)", config.robot.kind, len(robot.limits))
         source.start()
-        session = config.session
-        plan = [PlannedExercise(name, session.sets, session.reps, session.rest_s,
-                                "default plan") for name in exercises]
-        coach = Coach(bus, robot, speaker, exercises, plan, config.coaching)
+        chosen = config.session.exercise
+        coach = Coach(bus, robot, speaker, exercises, default_plan(config, chosen),
+                      config.coaching)
+        bus.subscribe(ExerciseChosen,
+                      lambda event: coach.set_plan(default_plan(config, event.name)))
         bus.subscribe(StateChanged, lambda event: control_recording(source, event))
-        window = CoachWindow(bus, config.camera.mirror_preview)
+        names = {name: spec.display_name for name, spec in exercises.items()}
+        window = CoachWindow(bus, config.camera.mirror_preview, names, chosen)
 
         def loop():
             # Decide first, draw afterwards: drawing must not delay feedback.
@@ -155,6 +164,10 @@ def main(argv=None) -> int:
             finally:
                 robot.close()
             return 0
+        if config.session.exercise not in exercises:
+            log.error("config.yaml: there is no exercise called %r. Available: %s",
+                      config.session.exercise, ", ".join(exercises))
+            return 1
         return run(config, exercises, args.video)
     except (RobotError, FileNotFoundError) as error:
         log.error("%s", error)
