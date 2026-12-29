@@ -17,7 +17,7 @@ MODELS = Path(__file__).resolve().parents[1] / "models"
 POSE_MODEL = MODELS / "pose_landmarker_full.task"
 POSE_PHOTO = MODELS / "pose_test.jpg"
 VOSK_MODEL = MODELS / "vosk-model-small-en-us-0.15"
-COMMANDS = ["start", "stop", "pause", "next"]
+COMMANDS = ["begin", "stop", "pause", "next"]
 LIBRARIES = [
     "cv2", "numpy", "mediapipe", "sim", "sim.zmqremoteapi", "pydantic", "yaml",
     "dotenv", "google.genai", "PySide6.QtWidgets", "sounddevice", "vosk",
@@ -149,26 +149,45 @@ def check_speech():
 
 
 def check_simulator():
-    """Step a short simulation, following the example in the 4.11 manual."""
+    """Start a short simulation, check that its clock advances, and stop it."""
     import sim
     from sim.zmqremoteapi import ZMQRemoteAPI
 
+    client = None
     try:
-        client = ZMQRemoteAPI()
-    except TimeoutError:
-        raise RuntimeError("no answer on port 24020; is CoppeliaSim running?") from None
-    try:
-        sim.Object._callMethod = client.call
-        sim.self.setStepping(True)
-        sim.scene.simulation.start()
+        client = ZMQRemoteAPI()  # has its own 5 s timeout
+        # client.call would wait for up to a minute; give every call a deadline.
+        sim.Object._callMethod = lambda target, name, *args: client.callEx(
+            target, name, args, timeout=5
+        )
+        simulation = sim.scene.simulation
+        stopped = sim.simulationState.stopped
+        if simulation.state != stopped:
+            raise RuntimeError("a simulation is already running; stop it first")
+
+        def wait_until(condition, problem):
+            deadline = time.monotonic() + 10
+            while not condition():
+                if time.monotonic() > deadline:
+                    raise RuntimeError(problem)
+                time.sleep(0.02)
+
+        simulation.start()
         try:
-            while (now := sim.scene.simulation.time) < 0.5:
-                sim.self.step()
+            wait_until(lambda: simulation.state != stopped, "the simulation did not start")
+            begin = simulation.time
+            wait_until(lambda: simulation.time >= begin + 0.5, "the clock did not advance")
         finally:
-            sim.scene.simulation.stop()
-        return f"connected and stepped the simulation to {now:.2f} s"
+            simulation.stop()
+        wait_until(lambda: simulation.state == stopped, "the simulation did not stop")
+        return f"CoppeliaSim {sim.app.productVersion}, simulation started, ran and stopped"
+    except TimeoutError:
+        raise RuntimeError(
+            "CoppeliaSim did not answer within 5 s; is it running, with no dialog open?"
+        ) from None
     finally:
-        client.cleanup()
+        if client:
+            client.cleanup()
 
 
 def listen(seconds=15):
